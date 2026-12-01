@@ -57,21 +57,30 @@ function proceedWithTenant(req: Request, res: Response, next: NextFunction) {
   const tenant = buildTenantContext(req.user);
   req.tenant = tenant;
 
-  // 3. Prevent cross-tenant tampering:
-  // If the request targets a specific restaurant via URL parameter, query, or body:
-  const requestedRestaurantId =
+  // 3. Prevent cross-tenant tampering for restaurant users & enable cross-tenant targeting for Platform Super Admin:
+  // If the request targets a specific restaurant via URL parameter, query, header, or body:
+  const requestedRestaurantId = (
     req.params.restaurantId ||
     (req.query.restaurant_id as string) ||
     (req.query.restaurantId as string) ||
-    (req.body && (req.body.restaurant_id || req.body.restaurantId));
+    (req.headers['x-restaurant-id'] as string) ||
+    (req.body && (req.body.restaurant_id || req.body.restaurantId)) ||
+    ''
+  ).trim();
 
-  if (requestedRestaurantId && !tenant.isPlatformAdmin) {
-    const access = verifyTenantAccess(req.user, requestedRestaurantId);
-    if (!access.allowed) {
-      return res.status(403).json({
-        error: 'Forbidden',
-        message: 'Access denied: You do not have permission to access resources belonging to another restaurant.',
-      });
+  if (requestedRestaurantId) {
+    if (!tenant.isPlatformAdmin) {
+      const access = verifyTenantAccess(req.user, requestedRestaurantId);
+      if (!access.allowed) {
+        return res.status(403).json({
+          error: 'Forbidden',
+          message: 'Access denied: You do not have permission to access resources belonging to another restaurant.',
+        });
+      }
+    } else {
+      // Platform Super Admin has authorized cross-tenant access to any restaurant
+      tenant.restaurantId = requestedRestaurantId;
+      tenant.hasAllBranchAccess = true;
     }
   }
 

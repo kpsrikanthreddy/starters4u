@@ -166,7 +166,7 @@ interface RestaurantDetail {
 }
 
 export const PlatformAdminApp: React.FC = () => {
-  const { user, isAuthenticated, isLoading, adminFetch, logout } = useAdminAuth();
+  const { user, isAuthenticated, isLoading, adminFetch, logout, switchRestaurantContext } = useAdminAuth();
 
   const [activeTab, setActiveTab] = useState<PlatformTab>('dashboard');
   const [stats, setStats] = useState({
@@ -275,11 +275,23 @@ export const PlatformAdminApp: React.FC = () => {
       .slice(0, 50);
   };
 
+  const normalizedUserRole = String(user?.role || '').trim().toUpperCase();
   const isPlatformAdmin =
-    user?.role === 'SUPER_ADMIN' ||
-    user?.role === 'superadmin' ||
-    user?.role === 'PLATFORM_ADMIN' ||
-    user?.role === 'platform_admin';
+    normalizedUserRole === 'SUPER_ADMIN' ||
+    normalizedUserRole === 'SUPERADMIN' ||
+    normalizedUserRole === 'PLATFORM_ADMIN';
+
+  const handleManageRestaurantPortal = (rest: { id: string; name: string; slug: string; currency?: string; logoUrl?: string }) => {
+    switchRestaurantContext({
+      id: rest.id,
+      name: rest.name,
+      slug: rest.slug,
+      logoUrl: rest.logoUrl,
+      currency: rest.currency || 'INR',
+    });
+    window.history.pushState({}, '', '/admin');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  };
 
   const loadPlatformData = async () => {
     setLoadingData(true);
@@ -1077,6 +1089,20 @@ export const PlatformAdminApp: React.FC = () => {
                       </td>
                       <td className="px-6 py-4 text-right">
                         <div className="flex items-center justify-end gap-2">
+                          <button
+                            onClick={() =>
+                              handleManageRestaurantPortal({
+                                id: rest.id,
+                                name: rest.name,
+                                slug: rest.slug,
+                              })
+                            }
+                            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-xs font-semibold transition border border-emerald-500/30"
+                            title="Open this restaurant's Admin Portal & Staff Management"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5 text-emerald-400" />
+                            <span>Manage</span>
+                          </button>
                           <button
                             onClick={() => openEditModal(rest.id)}
                             className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 text-xs font-semibold transition border border-amber-500/30"
@@ -1995,6 +2021,22 @@ export const PlatformAdminApp: React.FC = () => {
                       <option value="inactive">Status: Inactive</option>
                       <option value="archived">Status: Archived</option>
                     </select>
+
+                    <button
+                      onClick={() =>
+                        handleManageRestaurantPortal({
+                          id: restaurantDetail.restaurant.id,
+                          name: restaurantDetail.restaurant.name,
+                          slug: restaurantDetail.restaurant.slug,
+                          logoUrl: restaurantDetail.restaurant.logoUrl,
+                          currency: restaurantDetail.restaurant.currency,
+                        })
+                      }
+                      className="px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition flex items-center gap-1.5"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Manage Admin Portal</span>
+                    </button>
 
                     <button
                       onClick={() => setSelectedRestaurantId(null)}

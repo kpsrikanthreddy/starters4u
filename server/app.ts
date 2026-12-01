@@ -33,7 +33,7 @@ import {
   updateFeedbackStatusByMessageId,
   processCustomerFeedbackResponse,
 } from './services/feedbackService.js';
-import { requireAuth, requireRole, verifyAuthToken } from './middleware/authMiddleware.js';
+import { requireAuth, requireRole, verifyAuthToken, signAuthToken } from './middleware/authMiddleware.js';
 import { requireRestaurantTenant, requireRestaurantRole, requirePlatformAdmin } from './middleware/tenantMiddleware.js';
 import { requireDeviceAuth } from './middleware/deviceAuthMiddleware.js';
 import { getIpHashSecret } from './config.js';
@@ -346,17 +346,63 @@ function verifySmavSaleEvent(req: express.Request): boolean {
     res.json({ success: true, message: 'Logged out successfully' });
   });
 
-  app.get('/api/admin/me', requireAuth, (req, res) => {
-    res.json({
-      authenticated: true,
-      user: req.user,
-      restaurant: {
-        id: req.user!.restaurantId,
-        name: req.user!.restaurantName || 'Restaurant Admin',
-        slug: req.user!.restaurantSlug || 'mozz',
+  app.get('/api/admin/me', requireAuth, async (req, res) => {
+    try {
+      const refreshed = await authService.refreshAuthenticatedUser(req.user!);
+      if (!refreshed.active) {
+        res.clearCookie('mozz_admin_token');
+        return res.status(401).json({ error: 'Unauthorized', message: 'Account is inactive.' });
+      }
+
+      const activeUser = refreshed.user;
+      let freshToken: string | undefined;
+      if (refreshed.changed) {
+        freshToken = signAuthToken(activeUser);
+        res.cookie('mozz_admin_token', freshToken, {
+          httpOnly: true,
+          secure: process.env.NODE_ENV === 'production',
+          sameSite: 'lax',
+          maxAge: 7 * 24 * 60 * 60 * 1000,
+        });
+      }
+
+      // Allow Platform Super Admin to inspect any targeted restaurant context via header/query
+      const requestedRestId = (
+        (req.headers['x-restaurant-id'] as string) ||
+        (req.query.restaurantId as string) ||
+        (req.query.restaurant_id as string) ||
+        ''
+      ).trim();
+
+      let restaurantInfo = {
+        id: activeUser.restaurantId,
+        name: activeUser.restaurantName || 'Restaurant Admin',
+        slug: activeUser.restaurantSlug || 'mozz',
         currency: 'INR',
-      },
-    });
+      };
+
+      if (requestedRestId && isPlatformAdminRole(activeUser.role) && requestedRestId !== activeUser.restaurantId) {
+        const targetSettings = await adminService.getTenantSettings(requestedRestId).catch(() => null);
+        if (targetSettings) {
+          restaurantInfo = {
+            id: targetSettings.id || requestedRestId,
+            name: targetSettings.name || 'Restaurant Admin',
+            slug: targetSettings.slug || 'mozz',
+            currency: targetSettings.currency || 'INR',
+          };
+        }
+      }
+
+      res.json({
+        authenticated: true,
+        user: activeUser,
+        ...(freshToken ? { token: freshToken } : {}),
+        restaurant: restaurantInfo,
+      });
+    } catch (err: any) {
+      console.error('[Admin Auth API] Error in /api/admin/me:', err);
+      res.status(500).json({ error: 'Failed to verify session', details: err.message });
+    }
   });
 
   // ==========================================================
@@ -468,14 +514,13 @@ function verifySmavSaleEvent(req: express.Request): boolean {
   });
 
   // Diagnostics endpoint for menu item exclusion tracing (Requirement 7)
-  app.get('/api/admin/menu/diagnostics', requireAuth, async (req, res) => {
+  app.get('/api/admin/menu/diagnostics', requireAuth, requireRestaurantTenant, async (req, res) => {
     try {
-      let restaurantId = req.user!.restaurantId || menuService.DEFAULT_RESTAURANT_ID;
+      const restaurantId = req.tenant!.restaurantId || menuService.DEFAULT_RESTAURANT_ID;
       let branchId = req.user!.branchId || menuService.DEFAULT_BRANCH_ID;
 
-      if (req.user!.role === 'SUPER_ADMIN' || req.user!.role === 'superadmin') {
-        if (req.query.restaurant_id) restaurantId = req.query.restaurant_id as string;
-        if (req.query.branch_id) branchId = req.query.branch_id as string;
+      if (isPlatformAdminRole(req.user!.role) && req.query.branch_id) {
+        branchId = req.query.branch_id as string;
       }
 
       const diagnostics = await menuService.getMenuDiagnostics(restaurantId, branchId);
@@ -487,9 +532,9 @@ function verifySmavSaleEvent(req: express.Request): boolean {
   });
 
   // Menu Management (Tenant Scoped)
-  app.get('/api/admin/menu', requireAuth, async (req, res) => {
+  app.get('/api/admin/menu', requireAuth, requireRestaurantTenant, async (req, res) => {
     try {
-      const restaurantId = req.user!.restaurantId;
+      const restaurantId = req.tenant!.restaurantId;
       const branchId = req.user!.role === 'BRANCH_MANAGER' ? req.user!.branchId : undefined;
       const menu = await menuService.getMenu(restaurantId, branchId);
       res.json(menu);
@@ -500,7 +545,7 @@ function verifySmavSaleEvent(req: express.Request): boolean {
 
   app.get('/api/admin/categories', requireAuth, requireRestaurantTenant, async (req, res) => {
     try {
-      const restaurantId = req.user!.restaurantId;
+      const restaurantId = req.tenant!.restaurantId;
       const categories = await menuService.getCategoriesForRestaurant(restaurantId);
       res.json(categories);
     } catch (err: any) {
@@ -508,16 +553,12 @@ function verifySmavSaleEvent(req: express.Request): boolean {
     }
   });
 
-  app.post('/api/admin/menu', requireAuth, requireRole(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'RESTAURANT_OWNER', 'RESTAURANT_ADMIN', 'ADMIN', 'BRANCH_MANAGER']), async (req, res) => {
+  app.post('/api/admin/menu', requireAuth, requireRestaurantTenant, requireRole(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'RESTAURANT_OWNER', 'RESTAURANT_ADMIN', 'ADMIN', 'BRANCH_MANAGER']), async (req, res) => {
     try {
-      // Derive restaurant_id and branch_id from authenticated session token (never trust client-supplied IDs)
-      let restaurantId = req.user!.restaurantId;
+      const restaurantId = req.tenant!.restaurantId;
       let branchId = req.user!.branchId;
-
-      // Only SUPER_ADMIN can target a specific restaurant if explicitly supplied
-      if ((req.user!.role === 'SUPER_ADMIN' || req.user!.role === 'superadmin' || req.user!.role === 'PLATFORM_ADMIN') && req.body.restaurant_id) {
-        restaurantId = req.body.restaurant_id;
-        branchId = req.body.branch_id !== undefined ? req.body.branch_id : branchId;
+      if (isPlatformAdminRole(req.user!.role) && req.body.branch_id !== undefined) {
+        branchId = req.body.branch_id;
       }
 
       const name = req.body.name ? String(req.body.name).trim() : '';
@@ -573,12 +614,9 @@ function verifySmavSaleEvent(req: express.Request): boolean {
     }
   });
 
-  app.patch('/api/admin/menu/:id', requireAuth, requireRole(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'RESTAURANT_OWNER', 'RESTAURANT_ADMIN', 'ADMIN', 'BRANCH_MANAGER']), async (req, res) => {
+  app.patch('/api/admin/menu/:id', requireAuth, requireRestaurantTenant, requireRole(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'RESTAURANT_OWNER', 'RESTAURANT_ADMIN', 'ADMIN', 'BRANCH_MANAGER']), async (req, res) => {
     try {
-      let restaurantId = req.user!.restaurantId;
-      if ((req.user!.role === 'SUPER_ADMIN' || req.user!.role === 'superadmin' || req.user!.role === 'PLATFORM_ADMIN') && req.body?.restaurant_id) {
-        restaurantId = req.body.restaurant_id;
-      }
+      const restaurantId = req.tenant!.restaurantId;
 
       // If category is being updated, validate against tenant isolation
       if (req.body?.category) {
@@ -602,12 +640,9 @@ function verifySmavSaleEvent(req: express.Request): boolean {
     }
   });
 
-  app.patch('/api/admin/menu/:id/stock', requireAuth, requireRole(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'RESTAURANT_OWNER', 'RESTAURANT_ADMIN', 'BRANCH_MANAGER', 'CASHIER', 'KITCHEN', 'ADMIN']), async (req, res) => {
+  app.patch('/api/admin/menu/:id/stock', requireAuth, requireRestaurantTenant, requireRole(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'RESTAURANT_OWNER', 'RESTAURANT_ADMIN', 'BRANCH_MANAGER', 'CASHIER', 'KITCHEN', 'ADMIN']), async (req, res) => {
     try {
-      let restaurantId = req.user!.restaurantId;
-      if ((req.user!.role === 'SUPER_ADMIN' || req.user!.role === 'superadmin' || req.user!.role === 'PLATFORM_ADMIN') && req.body?.restaurant_id) {
-        restaurantId = req.body.restaurant_id;
-      }
+      const restaurantId = req.tenant!.restaurantId;
 
       const explicitInStock = typeof req.body?.inStock === 'boolean' ? req.body.inStock : undefined;
       const updated = await menuService.toggleStock(req.params.id, explicitInStock, restaurantId);
@@ -620,12 +655,9 @@ function verifySmavSaleEvent(req: express.Request): boolean {
     }
   });
 
-  app.delete('/api/admin/menu/:id', requireAuth, requireRole(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'RESTAURANT_OWNER', 'RESTAURANT_ADMIN', 'BRANCH_MANAGER', 'ADMIN']), async (req, res) => {
+  app.delete('/api/admin/menu/:id', requireAuth, requireRestaurantTenant, requireRole(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'RESTAURANT_OWNER', 'RESTAURANT_ADMIN', 'BRANCH_MANAGER', 'ADMIN']), async (req, res) => {
     try {
-      let restaurantId = req.user!.restaurantId;
-      if ((req.user!.role === 'SUPER_ADMIN' || req.user!.role === 'superadmin' || req.user!.role === 'PLATFORM_ADMIN') && req.query?.restaurant_id) {
-        restaurantId = req.query.restaurant_id as string;
-      }
+      const restaurantId = req.tenant!.restaurantId;
 
       const success = await menuService.deleteMenuItem(req.params.id, restaurantId);
       if (!success) {
@@ -637,10 +669,10 @@ function verifySmavSaleEvent(req: express.Request): boolean {
     }
   });
 
-  app.post('/api/admin/menu/reset', requireAuth, requireRole(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'RESTAURANT_OWNER', 'RESTAURANT_ADMIN', 'ADMIN']), async (req, res) => {
+  app.post('/api/admin/menu/reset', requireAuth, requireRestaurantTenant, requireRole(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'RESTAURANT_OWNER', 'RESTAURANT_ADMIN', 'ADMIN']), async (req, res) => {
     try {
-      const restaurantId = req.user!.restaurantId;
-      const branchId = req.user!.branchId;
+      const restaurantId = req.tenant!.restaurantId;
+      const branchId = req.tenant!.branchId || req.user!.branchId;
       const resetMenu = await menuService.resetMenuToDefault(restaurantId, branchId);
       res.json({ success: true, message: 'Menu reset to default recipe set', menu: resetMenu });
     } catch (err: any) {
@@ -856,10 +888,10 @@ function verifySmavSaleEvent(req: express.Request): boolean {
     }
   });
 
-  app.post('/api/admin/qr-codes/generate', requireAuth, (req, res) => {
-    const restaurantId = req.user!.restaurantId;
+  app.post('/api/admin/qr-codes/generate', requireAuth, requireRestaurantTenant, (req, res) => {
+    const restaurantId = req.tenant!.restaurantId;
     const branchId = req.user!.branchId;
-    const restaurantSlug = req.user!.restaurantSlug || 'mozz';
+    const restaurantSlug = req.tenant!.restaurantSlug || req.user!.restaurantSlug || 'mozz';
     const { mode = 'dine_in', table = '1' } = req.body;
     const generated = qrService.generateSignedToken(mode, table, restaurantSlug, restaurantId, branchId);
     res.json(generated);
@@ -1579,6 +1611,10 @@ function verifySmavSaleEvent(req: express.Request): boolean {
         return res.status(400).json({ error: 'Name, email, role, and PIN are required' });
       }
 
+      if (authService.isSuperAdminEmail(email)) {
+        return res.status(403).json({ error: 'Forbidden', message: 'The canonical Platform Super Admin email is reserved and cannot be assigned to a new user.' });
+      }
+
       if (isPlatformAdminRole(role) && !isPlatformAdminRole(req.user?.role)) {
         return res.status(403).json({ error: 'Forbidden', message: 'Only a Platform Super Admin can create Super Admin accounts.' });
       }
@@ -1645,12 +1681,28 @@ function verifySmavSaleEvent(req: express.Request): boolean {
         return res.status(404).json({ error: 'User not found' });
       }
 
-      if (isPlatformAdminRole(existing.role) && !isPlatformAdminRole(req.user?.role)) {
+      const targetIsCanonicalSuper = authService.isSuperAdminEmail(existing.email);
+      if ((isPlatformAdminRole(existing.role) || targetIsCanonicalSuper) && !isPlatformAdminRole(req.user?.role)) {
         return res.status(403).json({ error: 'Forbidden', message: 'Only a Platform Super Admin can modify a Super Admin account.' });
       }
 
       if (req.body?.role && isPlatformAdminRole(req.body.role) && !isPlatformAdminRole(req.user?.role)) {
         return res.status(403).json({ error: 'Forbidden', message: 'Only a Platform Super Admin can assign Super Admin privileges.' });
+      }
+
+      // Prevent downgrading or deactivating the canonical superadmin@starters4u.in account
+      if (targetIsCanonicalSuper) {
+        if (req.body?.role && !isPlatformAdminRole(req.body.role)) {
+          return res.status(403).json({ error: 'Forbidden', message: 'Cannot downgrade the canonical Platform Super Admin account.' });
+        }
+        if (req.body?.isActive === false || req.body?.is_active === false || req.body?.active === false) {
+          return res.status(403).json({ error: 'Forbidden', message: 'Cannot deactivate the canonical Platform Super Admin account.' });
+        }
+        if (req.body?.email && !authService.isSuperAdminEmail(req.body.email)) {
+          return res.status(403).json({ error: 'Forbidden', message: 'Cannot change the email of the canonical Platform Super Admin account.' });
+        }
+      } else if (req.body?.email && authService.isSuperAdminEmail(req.body.email)) {
+        return res.status(403).json({ error: 'Forbidden', message: 'The canonical Platform Super Admin email is reserved and cannot be assigned to another user.' });
       }
 
       const effectiveBranchId = req.body?.branchId !== undefined ? req.body.branchId : req.body?.branch_id;
@@ -1709,6 +1761,10 @@ function verifySmavSaleEvent(req: express.Request): boolean {
       const before = await adminService.getTenantUserById(targetRestaurantId, req.params.id);
       if (!before) {
         return res.status(404).json({ error: 'User not found' });
+      }
+
+      if (authService.isSuperAdminEmail(before.email)) {
+        return res.status(403).json({ error: 'Forbidden', message: 'Cannot delete the canonical Platform Super Admin account.' });
       }
 
       if (isPlatformAdminRole(before.role) && !isPlatformAdminRole(req.user?.role)) {
@@ -2372,10 +2428,11 @@ function verifySmavSaleEvent(req: express.Request): boolean {
   app.post(
     '/api/admin/print-devices/pairing-code',
     requireAuth,
+    requireRestaurantTenant,
     requireRole(['SUPER_ADMIN', 'RESTAURANT_OWNER', 'BRANCH_MANAGER', 'MANAGER']),
     async (req, res) => {
       try {
-        const restaurantId = req.user!.restaurantId;
+        const restaurantId = req.tenant!.restaurantId;
         let branchId = req.body.branchId || req.user!.branchId;
 
         // Verify selected branch belongs to logged-in restaurant for strict tenant isolation
@@ -2451,7 +2508,7 @@ function verifySmavSaleEvent(req: express.Request): boolean {
   // 2.3. Deactivate / Revoke device (Revokes hardware authorization and terminates active streams)
   const handleDeactivateDevice = async (req: express.Request, res: express.Response) => {
     try {
-      const restaurantId = req.user!.restaurantId;
+      const restaurantId = req.tenant?.restaurantId || req.user!.restaurantId;
       const result = await printService.deactivateDevice(req.params.id, restaurantId);
       if (!result.success) {
         return res.status(404).json({ error: result.message });
@@ -2466,18 +2523,21 @@ function verifySmavSaleEvent(req: express.Request): boolean {
   app.post(
     '/api/admin/print-devices/:id/deactivate',
     requireAuth,
+    requireRestaurantTenant,
     requireRole(['SUPER_ADMIN', 'RESTAURANT_OWNER', 'BRANCH_MANAGER', 'MANAGER']),
     handleDeactivateDevice
   );
   app.post(
     '/api/admin/print-devices/:id/revoke',
     requireAuth,
+    requireRestaurantTenant,
     requireRole(['SUPER_ADMIN', 'RESTAURANT_OWNER', 'BRANCH_MANAGER', 'MANAGER']),
     handleDeactivateDevice
   );
   app.delete(
     '/api/admin/print-devices/:id',
     requireAuth,
+    requireRestaurantTenant,
     requireRole(['SUPER_ADMIN', 'RESTAURANT_OWNER', 'BRANCH_MANAGER', 'MANAGER']),
     handleDeactivateDevice
   );
@@ -2486,10 +2546,11 @@ function verifySmavSaleEvent(req: express.Request): boolean {
   app.get(
     '/api/admin/print-devices',
     requireAuth,
+    requireRestaurantTenant,
     requireRole(['SUPER_ADMIN', 'RESTAURANT_OWNER', 'BRANCH_MANAGER', 'MANAGER']),
     async (req, res) => {
       try {
-        const restaurantId = req.user!.restaurantId;
+        const restaurantId = req.tenant!.restaurantId;
         const branchId = req.query.branchId as string | undefined;
 
         // If filtering by branch, ensure branch belongs to this tenant
@@ -4300,9 +4361,9 @@ function verifySmavSaleEvent(req: express.Request): boolean {
   // ==========================================================
   // CUSTOMER INQUIRIES STAFF PORTAL ENDPOINTS (Tenant-Isolated)
   // ==========================================================
-  app.get('/api/admin/inquiries', requireAuth, async (req, res) => {
+  app.get('/api/admin/inquiries', requireAuth, requireRestaurantTenant, async (req, res) => {
     try {
-      const restaurantId = req.user!.restaurantId;
+      const restaurantId = req.tenant!.restaurantId;
       const statusFilter = req.query.status as string;
 
       if (isPostgresRunning()) {
@@ -4334,9 +4395,9 @@ function verifySmavSaleEvent(req: express.Request): boolean {
     }
   });
 
-  app.patch('/api/admin/inquiries/:id/status', requireAuth, async (req, res) => {
+  app.patch('/api/admin/inquiries/:id/status', requireAuth, requireRestaurantTenant, async (req, res) => {
     try {
-      const restaurantId = req.user!.restaurantId;
+      const restaurantId = req.tenant!.restaurantId;
       const inquiryId = req.params.id;
       const { status } = req.body;
 

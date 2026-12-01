@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { query, inMemoryDb, isPostgresRunning, getClient } from '../db.js';
-import { hashPassword } from './authService.js';
+import { hashPassword, isSuperAdminEmail } from './authService.js';
 import {
   getRestaurantSettings,
   getRestaurantPaymentSettings,
@@ -307,6 +307,9 @@ export async function provisionNewRestaurant(input: ProvisionRestaurantInput): P
     slug = await generateUniqueSlug(name);
   }
   const email = (input.email || `${slug}.admin@starters4u.in`).trim().toLowerCase();
+  if (isSuperAdminEmail(email)) {
+    return { success: false, error: 'That email address is reserved for the Platform Super Admin.' };
+  }
   const lat = input.latitude ?? 17.442509;
   const lng = input.longitude ?? 78.353966;
   const plan = input.subscriptionPlan || 'growth';
@@ -1036,6 +1039,9 @@ export async function updatePlatformRestaurantDetails(
       );
 
       // 3. Update primary admin user contact if ownerName/phone/email supplied
+      if (email && isSuperAdminEmail(email)) {
+        return { success: false, error: 'That email address is reserved for the Platform Super Admin.' };
+      }
       if (ownerName || phone || email) {
         await query(
           `UPDATE restaurant_users SET
@@ -1043,7 +1049,9 @@ export async function updatePlatformRestaurantDetails(
             phone = COALESCE($2, phone),
             email = COALESCE($3, email),
             updated_at = NOW()
-           WHERE restaurant_id = $4 AND LOWER(role) IN ('restaurant_admin', 'restaurant_owner', 'admin', 'owner')`,
+           WHERE restaurant_id = $4
+             AND LOWER(role) IN ('restaurant_admin', 'restaurant_owner', 'admin', 'owner')
+             AND LOWER(email) != 'superadmin@starters4u.in'`,
           [ownerName || null, phone || null, email || null, restaurantId]
         );
       }
@@ -1109,9 +1117,16 @@ export async function updatePlatformRestaurantDetails(
   if (businessHours) settings.business_hours = businessHours;
   settings.updated_at = new Date().toISOString();
 
+  if (email && isSuperAdminEmail(email)) {
+    return { success: false, error: 'That email address is reserved for the Platform Super Admin.' };
+  }
+
   // In-memory user update
   const user = inMemoryDb.restaurant_users.find(
-    (u) => u.restaurant_id === restaurantId && ['RESTAURANT_ADMIN', 'RESTAURANT_OWNER', 'admin'].includes(u.role)
+    (u) =>
+      u.restaurant_id === restaurantId &&
+      ['RESTAURANT_ADMIN', 'RESTAURANT_OWNER', 'admin'].includes(u.role) &&
+      !isSuperAdminEmail(u.email)
   );
   if (user) {
     if (ownerName) user.name = ownerName;

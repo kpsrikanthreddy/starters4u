@@ -4,6 +4,26 @@ import { AuthenticatedUser, signAuthToken } from '../middleware/authMiddleware.j
 
 const DEFAULT_RESTAURANT_ID = 'a0000000-0000-0000-0000-000000000001';
 const DEFAULT_BRANCH_ID = 'b0000000-0000-0000-0000-000000000001';
+export const CANONICAL_SUPER_ADMIN_EMAIL = 'superadmin@starters4u.in';
+
+export function isSuperAdminEmail(email?: string | null): boolean {
+  return String(email || '').trim().toLowerCase() === CANONICAL_SUPER_ADMIN_EMAIL;
+}
+
+export function normalizeUserRole(rawRole?: string | null, email?: string | null): string {
+  if (isSuperAdminEmail(email)) {
+    return 'SUPER_ADMIN';
+  }
+  const r = String(rawRole || '').trim().toUpperCase();
+  if (r === 'SUPER_ADMIN' || r === 'SUPERADMIN' || r === 'PLATFORM_ADMIN') return 'SUPER_ADMIN';
+  if (r === 'RESTAURANT_OWNER' || r === 'OWNER' || r === 'ADMIN') return 'RESTAURANT_OWNER';
+  if (r === 'RESTAURANT_ADMIN') return 'RESTAURANT_ADMIN';
+  if (r === 'BRANCH_MANAGER' || r === 'MANAGER') return 'BRANCH_MANAGER';
+  if (r === 'CASHIER') return 'CASHIER';
+  if (r === 'CHEF' || r === 'KITCHEN') return 'KITCHEN';
+  if (r === 'WAITER' || r === 'RIDER' || r === 'STAFF' || r === 'CUSTOMER') return r;
+  return r || 'STAFF';
+}
 
 // Dynamic bcrypt hash generator using 12 salt rounds
 export async function hashPassword(passwordOrPin: string, rounds: number = 12): Promise<string> {
@@ -72,9 +92,10 @@ export async function ensureAdminUserInitialized(
         console.info('[AuthService] Initialized default restaurant owner (admin@mozzpizzateria.com).');
       }
 
-      // 2. Ensure Super Admin user
+      // 2. Ensure Super Admin user exists and is never downgraded from SUPER_ADMIN
       const checkSuper = await query(
-        `SELECT id FROM restaurant_users WHERE email = 'superadmin@starters4u.in' LIMIT 1`
+        `SELECT id, role, is_active FROM restaurant_users WHERE LOWER(email) = $1`,
+        [CANONICAL_SUPER_ADMIN_EMAIL]
       );
 
       if (checkSuper.rows.length === 0) {
@@ -83,16 +104,29 @@ export async function ensureAdminUserInitialized(
           `INSERT INTO restaurant_users (
             restaurant_id, branch_id, name, email, phone, role, pin_hash, is_active, created_at, updated_at
           ) VALUES (
-            $1, $2, 'Platform Super Admin', 'superadmin@starters4u.in', '+918179620607', 'SUPER_ADMIN', $3, TRUE, NOW(), NOW()
+            $1, $2, 'Platform Super Admin', $3, '+918179620607', 'SUPER_ADMIN', $4, TRUE, NOW(), NOW()
           ) ON CONFLICT (restaurant_id, email) DO UPDATE SET
             name = EXCLUDED.name,
             phone = EXCLUDED.phone,
-            role = EXCLUDED.role,
+            role = 'SUPER_ADMIN',
             is_active = TRUE,
             updated_at = NOW();`,
-          [restaurantId, branchId, hashedSuper]
+          [restaurantId, branchId, CANONICAL_SUPER_ADMIN_EMAIL, hashedSuper]
         );
         console.info('[AuthService] Initialized platform super admin (superadmin@starters4u.in).');
+      } else {
+        const needsRepair = checkSuper.rows.some(
+          (r: any) => String(r.role || '').trim().toUpperCase() !== 'SUPER_ADMIN' || !r.is_active
+        );
+        if (needsRepair) {
+          await query(
+            `UPDATE restaurant_users
+             SET role = 'SUPER_ADMIN', is_active = TRUE, updated_at = NOW()
+             WHERE LOWER(email) = $1`,
+            [CANONICAL_SUPER_ADMIN_EMAIL]
+          );
+          console.info('[AuthService] Restored canonical SUPER_ADMIN role for superadmin@starters4u.in.');
+        }
       }
 
       // Initialize Test Restaurant Admin (for multi-tenant testing & isolation verification)
@@ -145,7 +179,9 @@ export async function ensureAdminUserInitialized(
     });
   }
 
-  const existingSuper = inMemoryDb.restaurant_users.find(u => u.email === 'superadmin@starters4u.in');
+  const existingSuper = inMemoryDb.restaurant_users.find(
+    (u) => String(u.email || '').trim().toLowerCase() === CANONICAL_SUPER_ADMIN_EMAIL
+  );
   if (!existingSuper) {
     const hashedSuper = await hashPassword('9999', 10);
     inMemoryDb.restaurant_users.push({
@@ -153,7 +189,7 @@ export async function ensureAdminUserInitialized(
       restaurant_id: DEFAULT_RESTAURANT_ID,
       branch_id: DEFAULT_BRANCH_ID,
       name: 'Platform Super Admin',
-      email: 'superadmin@starters4u.in',
+      email: CANONICAL_SUPER_ADMIN_EMAIL,
       phone: '+918179620607',
       role: 'SUPER_ADMIN',
       pin_hash: hashedSuper,
@@ -161,6 +197,12 @@ export async function ensureAdminUserInitialized(
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     });
+  } else {
+    if (String(existingSuper.role || '').trim().toUpperCase() !== 'SUPER_ADMIN' || !existingSuper.is_active) {
+      existingSuper.role = 'SUPER_ADMIN';
+      existingSuper.is_active = true;
+      existingSuper.updated_at = new Date().toISOString();
+    }
   }
 
   const existingTestAdmin = inMemoryDb.restaurant_users.find(u => u.email === 'admin@testrestaurant.com');
@@ -212,6 +254,7 @@ export async function authenticateAdminUser(
         LEFT JOIN restaurants r ON u.restaurant_id = r.id
         LEFT JOIN restaurant_branches b ON u.branch_id = b.id
         WHERE LOWER(u.email) = $1 AND u.is_active = TRUE
+        ORDER BY CASE WHEN LOWER(u.role) IN ('super_admin', 'superadmin', 'platform_admin') THEN 0 ELSE 1 END, u.created_at ASC
         LIMIT 1;
       `;
       const res = await query(sql, [cleanEmail]);
@@ -221,13 +264,15 @@ export async function authenticateAdminUser(
         const isMatch = await verifyPassword(cleanPass, row.pin_hash);
 
         if (isMatch) {
-          // Normalize role
-          let role = row.role;
-          if (role === 'admin' || role === 'owner') role = 'RESTAURANT_OWNER';
-          if (role === 'manager') role = 'BRANCH_MANAGER';
-          if (role === 'cashier') role = 'CASHIER';
-          if (role === 'chef' || role === 'kitchen') role = 'KITCHEN';
-          if (role === 'superadmin' || role === 'super_admin') role = 'SUPER_ADMIN';
+          const role = normalizeUserRole(row.role, row.email);
+
+          // Self-heal canonical superadmin role in PostgreSQL if it was previously downgraded
+          if (isSuperAdminEmail(row.email) && String(row.role || '').trim().toUpperCase() !== 'SUPER_ADMIN') {
+            await query(
+              `UPDATE restaurant_users SET role = 'SUPER_ADMIN', is_active = TRUE, updated_at = NOW() WHERE id = $1`,
+              [row.id]
+            ).catch((e: any) => console.warn('[AuthService] SuperAdmin self-heal warning:', e?.message));
+          }
 
           const authUser: AuthenticatedUser = {
             userId: row.id,
@@ -289,12 +334,10 @@ export async function authenticateAdminUser(
       };
       const branch = inMemoryDb.restaurant_branches.find((b) => b.id === user.branch_id);
 
-      let role = user.role;
-      if (role === 'admin' || role === 'owner') role = 'RESTAURANT_OWNER';
-      if (role === 'manager') role = 'BRANCH_MANAGER';
-      if (role === 'cashier') role = 'CASHIER';
-      if (role === 'chef' || role === 'kitchen') role = 'KITCHEN';
-      if (role === 'superadmin' || role === 'super_admin') role = 'SUPER_ADMIN';
+      const role = normalizeUserRole(user.role, user.email);
+      if (isSuperAdminEmail(user.email) && user.role !== 'SUPER_ADMIN') {
+        user.role = 'SUPER_ADMIN';
+      }
 
       const authUser: AuthenticatedUser = {
         userId: user.id,
@@ -340,4 +383,110 @@ export async function authenticateAdmin(
   _restaurantId?: string
 ): Promise<AdminLoginResult> {
   return authenticateAdminUser(email, pin);
+}
+
+/**
+ * Refreshes an authenticated session against the live database record so
+ * role repairs (e.g. restoring canonical SUPER_ADMIN) or deactivations take effect immediately.
+ */
+export async function refreshAuthenticatedUser(
+  tokenUser: AuthenticatedUser
+): Promise<{ active: boolean; user: AuthenticatedUser; changed: boolean }> {
+  const emailLower = String(tokenUser.email || '').trim().toLowerCase();
+
+  if (isPostgresRunning() && (tokenUser.userId || emailLower)) {
+    try {
+      const res = await query(
+        `SELECT u.id, u.restaurant_id, u.branch_id, u.name, u.email, u.role, u.is_active,
+                r.name as restaurant_name, r.slug as restaurant_slug, b.name as branch_name
+         FROM restaurant_users u
+         LEFT JOIN restaurants r ON u.restaurant_id = r.id
+         LEFT JOIN restaurant_branches b ON u.branch_id = b.id
+         WHERE (u.id::text = $1 OR LOWER(u.email) = $2)
+         ORDER BY CASE WHEN u.id::text = $1 THEN 0 ELSE 1 END,
+                  CASE WHEN LOWER(u.role) IN ('super_admin', 'superadmin', 'platform_admin') THEN 0 ELSE 1 END
+         LIMIT 1`,
+        [String(tokenUser.userId || ''), emailLower]
+      );
+
+      if (res.rows.length > 0) {
+        const row = res.rows[0];
+        const canonicalSuper = isSuperAdminEmail(row.email);
+        if (!row.is_active && !canonicalSuper) {
+          return { active: false, user: tokenUser, changed: false };
+        }
+        const freshRole = normalizeUserRole(row.role, row.email);
+        if (canonicalSuper && (String(row.role || '').trim().toUpperCase() !== 'SUPER_ADMIN' || !row.is_active)) {
+          await query(
+            `UPDATE restaurant_users SET role = 'SUPER_ADMIN', is_active = TRUE, updated_at = NOW() WHERE id = $1`,
+            [row.id]
+          ).catch(() => {});
+        }
+        const refreshed: AuthenticatedUser = {
+          userId: row.id,
+          name: row.name,
+          email: row.email,
+          role: freshRole,
+          restaurantId: row.restaurant_id,
+          branchId: row.branch_id || undefined,
+          restaurantName: row.restaurant_name || tokenUser.restaurantName || 'MOZZ Pizzateria',
+          branchName: row.branch_name || tokenUser.branchName || 'Main Outlet',
+          restaurantSlug: row.restaurant_slug || tokenUser.restaurantSlug || 'mozz',
+        };
+        const changed =
+          refreshed.role !== tokenUser.role ||
+          refreshed.name !== tokenUser.name ||
+          refreshed.restaurantId !== tokenUser.restaurantId;
+        return { active: true, user: refreshed, changed };
+      }
+    } catch (err: any) {
+      console.warn('[AuthService] Warning refreshing live user from PG:', err?.message);
+    }
+  }
+
+  // In-memory lookup fallback
+  const memUser = inMemoryDb.restaurant_users.find(
+    (u) =>
+      (tokenUser.userId && String(u.id) === String(tokenUser.userId)) ||
+      (emailLower && String(u.email || '').trim().toLowerCase() === emailLower)
+  );
+  if (memUser) {
+    const canonicalSuper = isSuperAdminEmail(memUser.email);
+    if (!memUser.is_active && !canonicalSuper) {
+      return { active: false, user: tokenUser, changed: false };
+    }
+    const freshRole = normalizeUserRole(memUser.role, memUser.email);
+    if (canonicalSuper && (memUser.role !== 'SUPER_ADMIN' || !memUser.is_active)) {
+      memUser.role = 'SUPER_ADMIN';
+      memUser.is_active = true;
+    }
+    const rest = inMemoryDb.restaurants.find((r) => r.id === memUser.restaurant_id);
+    const branch = inMemoryDb.restaurant_branches.find((b) => b.id === memUser.branch_id);
+    const refreshed: AuthenticatedUser = {
+      userId: memUser.id,
+      name: memUser.name,
+      email: memUser.email,
+      role: freshRole,
+      restaurantId: memUser.restaurant_id,
+      branchId: memUser.branch_id || undefined,
+      restaurantName: rest?.name || tokenUser.restaurantName || 'MOZZ Pizzateria',
+      branchName: branch?.name || tokenUser.branchName || 'Main Outlet',
+      restaurantSlug: rest?.slug || tokenUser.restaurantSlug || 'mozz',
+    };
+    const changed =
+      refreshed.role !== tokenUser.role ||
+      refreshed.name !== tokenUser.name ||
+      refreshed.restaurantId !== tokenUser.restaurantId;
+    return { active: true, user: refreshed, changed };
+  }
+
+  // Token-only fallback (e.g. synthetic JWT in automated tests)
+  if (isSuperAdminEmail(tokenUser.email) && tokenUser.role !== 'SUPER_ADMIN') {
+    return {
+      active: true,
+      user: { ...tokenUser, role: 'SUPER_ADMIN' },
+      changed: true,
+    };
+  }
+  return { active: true, user: tokenUser, changed: false };
 }

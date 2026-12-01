@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { query, inMemoryDb, isPostgresRunning } from '../db.js';
-import { hashPassword } from './authService.js';
+import { hashPassword, isSuperAdminEmail } from './authService.js';
 
 export interface AdminAnalytics {
   totalRevenue: number;
@@ -416,6 +416,9 @@ export async function createTenantUser(
   const id = data.id || crypto.randomUUID();
   const isActive = data.isActive !== undefined ? Boolean(data.isActive) : true;
   const normalizedEmail = data.email.trim().toLowerCase();
+  if (isSuperAdminEmail(normalizedEmail)) {
+    throw new Error('The canonical Platform Super Admin email is reserved and cannot be assigned to another user.');
+  }
 
   if (isPostgresRunning()) {
     try {
@@ -494,6 +497,23 @@ export async function updateTenantUser(
       ? updates.is_active
       : updates.active;
   const effectiveCredential = updates.pin?.trim() || updates.password?.trim();
+
+  // Protect canonical Platform Super Admin from ever being downgraded or deactivated
+  const existingRecord = await getTenantUserById(restaurantId, userId);
+  if (existingRecord && isSuperAdminEmail(existingRecord.email)) {
+    const requestedRole = updates.role !== undefined ? String(updates.role).trim().toUpperCase() : undefined;
+    if (requestedRole && requestedRole !== 'SUPER_ADMIN' && requestedRole !== 'SUPERADMIN' && requestedRole !== 'PLATFORM_ADMIN') {
+      throw new Error('Cannot downgrade the canonical Platform Super Admin account.');
+    }
+    if (effectiveIsActive === false) {
+      throw new Error('Cannot deactivate the canonical Platform Super Admin account.');
+    }
+    if (updates.email !== undefined && !isSuperAdminEmail(updates.email)) {
+      throw new Error('Cannot change the email of the canonical Platform Super Admin account.');
+    }
+  } else if (updates.email !== undefined && isSuperAdminEmail(updates.email)) {
+    throw new Error('The canonical Platform Super Admin email is reserved and cannot be assigned to another user.');
+  }
 
   if (isPostgresRunning()) {
     try {
@@ -582,10 +602,15 @@ export async function updateTenantUser(
 }
 
 export async function deleteTenantUser(restaurantId: string, userId: string) {
+  const existing = await getTenantUserById(restaurantId, userId);
+  if (existing && isSuperAdminEmail(existing.email)) {
+    throw new Error('Cannot delete the canonical Platform Super Admin account.');
+  }
+
   if (isPostgresRunning()) {
     try {
       const res = await query(
-        `DELETE FROM restaurant_users WHERE id = $1 AND restaurant_id = $2 RETURNING id`,
+        `DELETE FROM restaurant_users WHERE id = $1 AND restaurant_id = $2 AND LOWER(email) != 'superadmin@starters4u.in' RETURNING id`,
         [userId, restaurantId]
       );
       return res.rowCount !== null && res.rowCount > 0;

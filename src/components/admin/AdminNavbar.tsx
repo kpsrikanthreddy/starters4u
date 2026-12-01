@@ -19,7 +19,7 @@ interface AdminNavbarProps {
 }
 
 export const AdminNavbar: React.FC<AdminNavbarProps> = ({ onNavigateToPlatformAdmin }) => {
-  const { user, restaurant, logout, adminFetch } = useAdminAuth();
+  const { user, restaurant, logout, adminFetch, isSuperAdmin } = useAdminAuth();
   const { soundEnabled, toggleSound } = useStore();
   const [branches, setBranches] = useState<any[]>([]);
 
@@ -30,9 +30,8 @@ export const AdminNavbar: React.FC<AdminNavbarProps> = ({ onNavigateToPlatformAd
         if (Array.isArray(data)) setBranches(data);
       })
       .catch(() => {});
-  }, [adminFetch]);
+  }, [adminFetch, restaurant?.id]);
 
-  const isSuperAdmin = user?.role === 'SUPER_ADMIN' || user?.role === 'superadmin';
   const restaurantName = restaurant?.name || user?.restaurantName || 'Restaurant Admin';
   const restaurantSlug = restaurant?.slug || user?.restaurantSlug || 'mozz';
   const isMozz = restaurantSlug === 'mozz' || restaurantName.toLowerCase().includes('mozz');
@@ -109,10 +108,14 @@ export const AdminNavbar: React.FC<AdminNavbarProps> = ({ onNavigateToPlatformAd
               <button
                 type="button"
                 onClick={() => {
-                  window.history.pushState({}, '', '/platform-admin');
-                  window.dispatchEvent(new PopStateEvent('popstate'));
+                  if (onNavigateToPlatformAdmin) {
+                    onNavigateToPlatformAdmin();
+                  } else {
+                    window.history.pushState({}, '', '/platform-admin');
+                    window.dispatchEvent(new PopStateEvent('popstate'));
+                  }
                 }}
-                className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 border border-amber-500/30 text-xs font-bold transition"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 border border-amber-500/30 text-xs font-bold transition"
                 title="Open Global Starters4U Platform Admin Portal"
               >
                 <Layers className="w-3.5 h-3.5 text-amber-400" />

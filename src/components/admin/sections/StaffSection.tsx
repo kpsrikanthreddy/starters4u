@@ -15,11 +15,20 @@ import {
   Lock,
 } from 'lucide-react';
 
+const CANONICAL_SUPER_ADMIN_EMAIL = 'superadmin@starters4u.in';
+
+function isSuperAdminRole(role?: string | null): boolean {
+  const r = String(role || '').trim().toUpperCase();
+  return r === 'SUPER_ADMIN' || r === 'SUPERADMIN' || r === 'PLATFORM_ADMIN';
+}
+
 export const StaffSection: React.FC = () => {
   const { user, adminFetch } = useAdminAuth();
   const [staffList, setStaffList] = useState<any[]>([]);
   const [branches, setBranches] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -33,7 +42,14 @@ export const StaffSection: React.FC = () => {
     branchId: '',
   });
 
-  const isOwner = user?.role === 'SUPER_ADMIN' || user?.role === 'RESTAURANT_OWNER';
+  const isSuperAdmin = isSuperAdminRole(user?.role);
+  const normalizedRole = String(user?.role || '').trim().toUpperCase();
+  const isOwner =
+    isSuperAdmin ||
+    normalizedRole === 'RESTAURANT_OWNER' ||
+    normalizedRole === 'RESTAURANT_ADMIN' ||
+    normalizedRole === 'OWNER' ||
+    normalizedRole === 'ADMIN';
 
   const fetchData = async () => {
     try {
@@ -68,6 +84,7 @@ export const StaffSection: React.FC = () => {
   }, []);
 
   const handleOpenAdd = () => {
+    setActionError(null);
     setEditingStaff(null);
     setFormData({
       name: '',
@@ -81,44 +98,55 @@ export const StaffSection: React.FC = () => {
   };
 
   const handleOpenEdit = (st: any) => {
+    setActionError(null);
     setEditingStaff(st);
+    const normalizedTargetRole = isSuperAdminRole(st.role)
+      ? 'SUPER_ADMIN'
+      : String(st.role || 'CASHIER').trim().toUpperCase();
     setFormData({
       name: st.name || '',
       email: st.email || '',
       phone: st.phone || '',
-      role: st.role || 'CASHIER',
+      role: normalizedTargetRole,
       pin: '', // Keep blank if unchanged
-      branchId: st.branchId || branches[0]?.id || '',
+      branchId: st.branch_id || st.branchId || branches[0]?.id || '',
     });
     setIsModalOpen(true);
   };
 
   const handleDelete = async (id: string) => {
-    if (!window.confirm('Are you sure you want to remove this staff member?')) return;
+    setActionError(null);
     try {
       const res = await adminFetch(`/api/admin/users/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
       if (res.ok) {
         setStaffList((prev) => prev.filter((u) => u.id !== id));
+        setConfirmDeleteId(null);
         soundService.playChime('pop');
       } else {
-        alert('Failed to delete staff member.');
+        const err = await res.json().catch(() => ({}));
+        setActionError(err.message || err.error || 'Failed to delete staff member.');
+        setConfirmDeleteId(null);
       }
     } catch (err: any) {
-      alert(`Error deleting user: ${err.message}`);
+      setActionError(`Error deleting user: ${err.message}`);
+      setConfirmDeleteId(null);
     }
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setActionError(null);
     try {
       if (editingStaff) {
+        const isCanonicalSuper =
+          String(editingStaff.email || '').trim().toLowerCase() === CANONICAL_SUPER_ADMIN_EMAIL;
         const payload: any = {
           name: formData.name,
-          email: formData.email,
+          email: isCanonicalSuper ? editingStaff.email : formData.email,
           phone: formData.phone,
-          role: formData.role,
+          role: isCanonicalSuper ? 'SUPER_ADMIN' : formData.role,
           branchId: formData.branchId,
         };
         if (formData.pin.trim()) {
@@ -135,11 +163,12 @@ export const StaffSection: React.FC = () => {
           setIsModalOpen(false);
           soundService.playChime('pop');
         } else {
-          alert('Failed to update staff member.');
+          const err = await res.json().catch(() => ({}));
+          setActionError(err.message || err.error || 'Failed to update staff member.');
         }
       } else {
-        if (!formData.pin.trim() || formData.pin.length < 4) {
-          alert('4-digit PIN is required.');
+        if (!formData.pin.trim() || formData.pin.trim().length < 4) {
+          setActionError('A PIN or password of at least 4 characters is required.');
           return;
         }
 
@@ -154,19 +183,23 @@ export const StaffSection: React.FC = () => {
           soundService.playChime('pop');
         } else {
           const err = await res.json().catch(() => ({}));
-          alert(`Failed to add user: ${err.error || 'Server error'}`);
+          setActionError(err.message || err.error || 'Failed to add user.');
         }
       }
     } catch (err: any) {
-      alert(`Error saving user: ${err.message}`);
+      setActionError(`Error saving user: ${err.message}`);
     }
   };
 
   const getRoleBadge = (role: string) => {
-    switch (role) {
+    const r = String(role || '').trim().toUpperCase();
+    switch (r) {
       case 'SUPER_ADMIN':
+      case 'SUPERADMIN':
+      case 'PLATFORM_ADMIN':
         return 'bg-purple-100 text-purple-800 border-purple-200';
       case 'RESTAURANT_OWNER':
+      case 'RESTAURANT_ADMIN':
         return 'bg-amber-100 text-amber-800 border-amber-200';
       case 'BRANCH_MANAGER':
         return 'bg-blue-100 text-blue-800 border-blue-200';
@@ -178,6 +211,10 @@ export const StaffSection: React.FC = () => {
         return 'bg-slate-100 text-slate-700 border-slate-200';
     }
   };
+
+  const editingIsCanonicalSuper =
+    Boolean(editingStaff) &&
+    String(editingStaff.email || '').trim().toLowerCase() === CANONICAL_SUPER_ADMIN_EMAIL;
 
   return (
     <div className="space-y-6">
@@ -201,6 +238,19 @@ export const StaffSection: React.FC = () => {
           </button>
         )}
       </div>
+
+      {actionError && (
+        <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between gap-3">
+          <span className="font-semibold">{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="text-rose-500 hover:text-rose-700 font-bold"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Staff Table */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
@@ -228,50 +278,86 @@ export const StaffSection: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {staffList.map((st) => (
-                  <tr key={st.id} className="hover:bg-slate-50 transition">
-                    <td className="py-3.5 px-4 font-extrabold text-slate-900">
-                      {st.name}
-                      {st.phone && <div className="text-[10px] text-slate-400 font-normal">{st.phone}</div>}
-                    </td>
-                    <td className="py-3.5 px-4 font-mono text-slate-600 text-[11px]">{st.email}</td>
-                    <td className="py-3.5 px-4">
-                      <span
-                        className={`text-[10px] px-2 py-0.5 rounded-md font-bold uppercase border ${getRoleBadge(
-                          st.role
-                        )}`}
-                      >
-                        {st.role?.replace('_', ' ')}
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-4 text-slate-600">
-                      {branches.find((b) => b.id === st.branchId)?.name || 'All Branches'}
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <span className="font-mono text-slate-400 text-xs">••••</span>
-                    </td>
-                    {isOwner && (
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <button
-                            onClick={() => handleOpenEdit(st)}
-                            className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 transition"
-                            title="Edit"
-                          >
-                            <Edit2 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => handleDelete(st.id)}
-                            className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition"
-                            title="Remove"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                {staffList.map((st) => {
+                  const targetIsSuper =
+                    isSuperAdminRole(st.role) ||
+                    String(st.email || '').trim().toLowerCase() === CANONICAL_SUPER_ADMIN_EMAIL;
+                  const targetIsCanonicalSuper =
+                    String(st.email || '').trim().toLowerCase() === CANONICAL_SUPER_ADMIN_EMAIL;
+                  const canEditRow = isSuperAdmin || !targetIsSuper;
+                  const canDeleteRow = canEditRow && !targetIsCanonicalSuper && String(st.id) !== String(user?.userId);
+
+                  return (
+                    <tr key={st.id} className="hover:bg-slate-50 transition">
+                      <td className="py-3.5 px-4 font-extrabold text-slate-900">
+                        {st.name}
+                        {st.phone && <div className="text-[10px] text-slate-400 font-normal">{st.phone}</div>}
                       </td>
-                    )}
-                  </tr>
-                ))}
+                      <td className="py-3.5 px-4 font-mono text-slate-600 text-[11px]">{st.email}</td>
+                      <td className="py-3.5 px-4">
+                        <span
+                          className={`text-[10px] px-2 py-0.5 rounded-md font-bold uppercase border ${getRoleBadge(
+                            st.role
+                          )}`}
+                        >
+                          {st.role?.replace('_', ' ')}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-600">
+                        {st.branch_name || branches.find((b) => b.id === (st.branch_id || st.branchId))?.name || 'All Branches'}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <span className="font-mono text-slate-400 text-xs">••••</span>
+                      </td>
+                      {isOwner && (
+                        <td className="py-3.5 px-4 text-right">
+                          {canEditRow ? (
+                            <div className="flex items-center justify-end gap-1">
+                              <button
+                                onClick={() => handleOpenEdit(st)}
+                                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 transition"
+                                title="Edit"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              {canDeleteRow && (
+                                confirmDeleteId === st.id ? (
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      onClick={() => handleDelete(st.id)}
+                                      className="px-2 py-1 rounded-lg bg-rose-600 text-white text-[10px] font-bold hover:bg-rose-500 transition"
+                                    >
+                                      Confirm
+                                    </button>
+                                    <button
+                                      onClick={() => setConfirmDeleteId(null)}
+                                      className="px-2 py-1 rounded-lg bg-slate-100 text-slate-600 text-[10px] font-bold hover:bg-slate-200 transition"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    onClick={() => setConfirmDeleteId(st.id)}
+                                    className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition"
+                                    title="Remove"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )
+                              )}
+                            </div>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-400">
+                              <Lock className="w-3 h-3" />
+                              Protected
+                            </span>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -285,6 +371,12 @@ export const StaffSection: React.FC = () => {
             <h3 className="font-black text-base text-slate-900">
               {editingStaff ? 'Edit Staff Member' : 'Add Staff Member'}
             </h3>
+
+            {actionError && (
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-semibold">
+                {actionError}
+              </div>
+            )}
 
             <form onSubmit={handleSave} className="space-y-3 text-xs">
               <div>
@@ -308,10 +400,11 @@ export const StaffSection: React.FC = () => {
                 <input
                   type="email"
                   required
+                  disabled={editingIsCanonicalSuper}
                   value={formData.email}
                   onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                   placeholder="rahul@restaurant.com"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-medium focus:ring-2 focus:ring-rose-500"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-medium focus:ring-2 focus:ring-rose-500 disabled:opacity-60"
                 />
               </div>
 
@@ -334,14 +427,22 @@ export const StaffSection: React.FC = () => {
                 </label>
                 <select
                   value={formData.role}
+                  disabled={editingIsCanonicalSuper}
                   onChange={(e) => setFormData({ ...formData, role: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-bold text-slate-800 focus:ring-2 focus:ring-rose-500"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-bold text-slate-800 focus:ring-2 focus:ring-rose-500 disabled:opacity-60"
                 >
                   <option value="CASHIER">Cashier (POS Orders & Billing)</option>
                   <option value="KITCHEN">Kitchen Staff (KOT Display)</option>
                   <option value="BRANCH_MANAGER">Branch Manager</option>
                   <option value="RESTAURANT_OWNER">Restaurant Owner</option>
+                  <option value="RESTAURANT_ADMIN">Restaurant Admin</option>
+                  {isSuperAdmin && <option value="SUPER_ADMIN">Platform Super Admin</option>}
                 </select>
+                {editingIsCanonicalSuper && (
+                  <p className="text-[10px] text-purple-600 mt-1 font-medium">
+                    Canonical Platform Super Admin role is locked and protected from downgrade.
+                  </p>
+                )}
               </div>
 
               <div>
@@ -364,16 +465,16 @@ export const StaffSection: React.FC = () => {
 
               <div>
                 <label className="text-[10px] uppercase font-bold text-slate-400 block mb-1">
-                  {editingStaff ? 'Change 4-Digit Login PIN (optional)' : '4-Digit Login PIN *'}
+                  {editingStaff ? 'Change Login PIN / Password (optional)' : 'Login PIN / Password *'}
                 </label>
                 <input
                   type="password"
-                  maxLength={6}
+                  maxLength={64}
                   required={!editingStaff}
                   value={formData.pin}
                   onChange={(e) => setFormData({ ...formData, pin: e.target.value })}
-                  placeholder="e.g. 1234"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono tracking-widest text-sm focus:ring-2 focus:ring-rose-500"
+                  placeholder="e.g. 1234 or strong password"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono tracking-wider text-sm focus:ring-2 focus:ring-rose-500"
                 />
               </div>
 

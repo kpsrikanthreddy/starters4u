@@ -900,16 +900,22 @@ export async function handleSmavWebhook(
     }
 
     if (localUser) {
-      const existingIsSuperAdmin = isPlatformAdminRole(localUser.role);
+      const existingIsSuperAdmin =
+        isPlatformAdminRole(localUser.role) ||
+        String(localUser.email || '').trim().toLowerCase() === 'superadmin@starters4u.in';
+      if (existingIsSuperAdmin) {
+        await finalizeWebhookEvent(eventKey, 'IGNORED', 'Protected SUPER_ADMIN account cannot be modified by outlet webhook');
+        return {
+          statusCode: 200,
+          body: { success: true, ignored: true, userId: localUser.id, reason: 'SUPER_ADMIN protected from outlet-level overwrite' },
+        };
+      }
       const nextRole = mapSmavInboundRole(smavRole, platformRole, localUser.role);
       const nextName = fullName || localUser.name;
       const nextEmail = email || localUser.email;
-      // Preserve SUPERADMIN active access unless explicitly deactivated on central smav_profiles
       const nextIsActive =
         rawIsActive !== undefined
-          ? existingIsSuperAdmin && table === 'smav_user_outlet_roles'
-            ? localUser.is_active
-            : Boolean(rawIsActive)
+          ? Boolean(rawIsActive)
           : Boolean(localUser.is_active);
 
       const unchanged =

@@ -94,7 +94,15 @@ export const AdminApp: React.FC = () => {
     clearChunkReloadFlag();
   }, []);
 
-  const userRole = (user?.role || '').toUpperCase();
+  const rawRole = (user?.role || '').trim().toUpperCase();
+  const userRole =
+    rawRole === 'SUPER_ADMIN' || rawRole === 'SUPERADMIN' || rawRole === 'PLATFORM_ADMIN'
+      ? 'SUPER_ADMIN'
+      : rawRole === 'RESTAURANT_ADMIN' || rawRole === 'OWNER' || rawRole === 'ADMIN'
+      ? 'RESTAURANT_OWNER'
+      : rawRole === 'MANAGER'
+      ? 'BRANCH_MANAGER'
+      : rawRole;
 
   const navItems = React.useMemo(() => {
     const allItems: { id: AdminSection; label: string; icon: React.ReactNode; allowedRoles: string[] }[] = [
@@ -283,7 +291,7 @@ export const AdminApp: React.FC = () => {
       </nav>
 
       {/* Main Admin Section Viewport */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+      <main key={restaurant?.id || 'default'} className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
         {activeSection === 'dashboard' && (
           <DashboardSection onNavigate={(sec) => handleNavChange(sec as AdminSection)} />
         )}
