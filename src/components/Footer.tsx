@@ -4,7 +4,7 @@ import { useRestaurant } from '../context/RestaurantContext';
 import { BUSINESS_INFO, getFormattedLocation } from '../config/businessInfo';
 
 interface FooterProps {
-  onNavigate?: (view: 'menu' | 'track') => void;
+  onNavigate?: (view: 'home' | 'menu' | 'track') => void;
   onOpenShapeGuide?: () => void;
 }
 
@@ -207,10 +207,16 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onOpenShapeGuide }) 
         {/* Bottom copyright */}
         <div className="pt-4 border-t border-stone-900/60 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-stone-600">
           <div>
-            © 2026 {BUSINESS_INFO.restaurantName}. All rights reserved. Razorpay UPI integrated.
+            © 2026 {isFlagship ? BUSINESS_INFO.restaurantName : restaurantName}. All rights reserved.
           </div>
           <div className="flex items-center gap-1 text-stone-500">
-            <span>Prepared fresh in {BUSINESS_INFO.locality}, {BUSINESS_INFO.city}</span>
+            <span>
+              {isFlagship
+                ? `Prepared fresh in ${BUSINESS_INFO.locality}, ${BUSINESS_INFO.city}`
+                : selectedBranch?.name
+                ? `Prepared fresh at ${selectedBranch.name}`
+                : 'Prepared fresh to order'}
+            </span>
           </div>
         </div>
       </div>

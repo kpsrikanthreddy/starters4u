@@ -84,16 +84,23 @@ export function clearStoredQrSession(restaurantSlug: string = 'mozz'): void {
  * Never adds token for unverified or normal online web customers.
  * Canonical menu route is always /r/:restaurantSlug/menu.
  */
+export function getActiveRestaurantSlugFromLocation(): string | null {
+  if (typeof window === 'undefined') return null;
+  const match = window.location.pathname.match(/^\/r\/([a-zA-Z0-9_-]+)/);
+  return match ? match[1].toLowerCase() : null;
+}
+
 export function buildCustomerNavigationUrl(
   targetPath: string,
   qrSession?: QRSessionInfo | null,
   currentRestaurantSlug?: string
 ): string {
-  // Determine effective slug
-  let slug = (currentRestaurantSlug || qrSession?.restaurantSlug || 'mozz').toLowerCase().trim();
+  // Determine effective slug dynamically from explicit param, QR session, or active URL
+  const locationSlug = getActiveRestaurantSlugFromLocation();
+  let slug = (currentRestaurantSlug || qrSession?.restaurantSlug || locationSlug || 'mozz').toLowerCase().trim();
   if (slug.startsWith('/r/')) {
     const parts = slug.split('/');
-    slug = parts[2] || 'mozz';
+    slug = parts[2] || locationSlug || 'mozz';
   }
 
   // Parse target path and query string

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { PublicRestaurantProfile, PublicRestaurantBranch } from '../types';
 import { BUSINESS_INFO } from '../config/businessInfo';
 
@@ -8,6 +8,7 @@ export interface RestaurantContextType {
   restaurantSlug: string;
   restaurantName: string;
   tagline: string;
+  menuDescription: string;
   logoUrl: string;
   bannerUrl: string;
   phone: string;
@@ -95,18 +96,38 @@ export const RestaurantProvider: React.FC<RestaurantProviderProps> = ({ children
   const targetSlug = matchedSlug || DEFAULT_FLAGSHIP_SLUG;
 
   const [restaurant, setRestaurant] = useState<PublicRestaurantProfile | null>(null);
-  const [selectedBranchId, setSelectedBranchId] = useState<string>('');
+  const [selectedBranchId, setSelectedBranchIdState] = useState<string>('');
   const [isLoadingRestaurant, setIsLoadingRestaurant] = useState<boolean>(true);
   const [restaurantNotFound, setRestaurantNotFound] = useState<boolean>(false);
+  const fetchSeqRef = useRef(0);
+
+  const setSelectedBranchId = useCallback(
+    (branchId: string) => {
+      setSelectedBranchIdState(branchId);
+      if (typeof window !== 'undefined' && targetSlug && branchId) {
+        try {
+          localStorage.setItem(`s4u_branch_${targetSlug}`, branchId);
+        } catch {}
+      }
+    },
+    [targetSlug]
+  );
 
   const fetchRestaurant = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
+    // Immediately clear previous restaurant state so stale tenant data never leaks during navigation
+    setRestaurant(null);
+    setSelectedBranchIdState('');
     setIsLoadingRestaurant(true);
     setRestaurantNotFound(false);
 
     try {
       const res = await fetch(`/api/public/restaurants/${encodeURIComponent(targetSlug)}`);
+      if (seq !== fetchSeqRef.current) return;
+
       if (res.status === 404) {
         setRestaurant(null);
+        setSelectedBranchIdState('');
         setRestaurantNotFound(true);
         setIsLoadingRestaurant(false);
         return;
@@ -117,15 +138,29 @@ export const RestaurantProvider: React.FC<RestaurantProviderProps> = ({ children
       }
 
       const data: PublicRestaurantProfile = await res.json();
+      if (seq !== fetchSeqRef.current) return;
+
       setRestaurant(data);
       setRestaurantNotFound(false);
 
-      // Set initial branch
+      // Set initial branch (scoped per restaurant slug, never cross-contaminated)
       const activeBranches = (data.branches || []).filter((b) => b.isActive);
+      let savedBranchId = '';
+      if (typeof window !== 'undefined') {
+        try {
+          const stored = localStorage.getItem(`s4u_branch_${data.slug.toLowerCase()}`) || '';
+          if (stored && activeBranches.some((b) => b.id === stored)) {
+            savedBranchId = stored;
+          }
+        } catch {}
+      }
       const defaultBranch =
-        data.defaultBranchId || (activeBranches.length > 0 ? activeBranches[0].id : DEFAULT_FLAGSHIP_BRANCH_ID);
-      setSelectedBranchId(defaultBranch);
+        savedBranchId ||
+        data.defaultBranchId ||
+        (activeBranches.length > 0 ? activeBranches[0].id : targetSlug === DEFAULT_FLAGSHIP_SLUG ? DEFAULT_FLAGSHIP_BRANCH_ID : '');
+      setSelectedBranchIdState(defaultBranch);
     } catch (err) {
+      if (seq !== fetchSeqRef.current) return;
       console.error('[RestaurantContext] Error fetching restaurant profile:', err);
       // If root/mozz fails, fallback to hardcoded business info gracefully
       if (targetSlug === DEFAULT_FLAGSHIP_SLUG && !isTenantRoute) {
@@ -185,13 +220,17 @@ export const RestaurantProvider: React.FC<RestaurantProviderProps> = ({ children
             },
           ],
         });
-        setSelectedBranchId(DEFAULT_FLAGSHIP_BRANCH_ID);
+        setSelectedBranchIdState(DEFAULT_FLAGSHIP_BRANCH_ID);
         setRestaurantNotFound(false);
       } else {
+        setRestaurant(null);
+        setSelectedBranchIdState('');
         setRestaurantNotFound(true);
       }
     } finally {
-      setIsLoadingRestaurant(false);
+      if (seq === fetchSeqRef.current) {
+        setIsLoadingRestaurant(false);
+      }
     }
   }, [targetSlug, isTenantRoute]);
 
@@ -230,6 +269,7 @@ export const RestaurantProvider: React.FC<RestaurantProviderProps> = ({ children
   }, [availableBranches, selectedBranchId]);
 
   const value: RestaurantContextType = useMemo(() => {
+    const isFlagship = !isTenantRoute || targetSlug === DEFAULT_FLAGSHIP_SLUG;
     const isSuspended = restaurant?.status === 'suspended';
     const isActive = restaurant?.status === 'active';
 
@@ -237,30 +277,53 @@ export const RestaurantProvider: React.FC<RestaurantProviderProps> = ({ children
     const generalSettings = restaurant?.settings;
     const paymentSettings = restaurant?.paymentSettings;
 
-    const fallbackAddress =
-      BUSINESS_INFO.fullAddress ||
-      BUSINESS_INFO.streetAddress ||
-      `${BUSINESS_INFO.locality}, ${BUSINESS_INFO.city}, ${BUSINESS_INFO.state}`;
-    const fallbackPhone = BUSINESS_INFO.telephone || '+91 99999 99999';
-    const fallbackEmail = BUSINESS_INFO.email || 'support@starters4u.in';
+    const fallbackAddress = isFlagship
+      ? BUSINESS_INFO.fullAddress ||
+        BUSINESS_INFO.streetAddress ||
+        `${BUSINESS_INFO.locality}, ${BUSINESS_INFO.city}, ${BUSINESS_INFO.state}`
+      : '';
+    const fallbackPhone = isFlagship ? BUSINESS_INFO.telephone || '+91 99999 99999' : '';
+    const fallbackEmail = isFlagship ? BUSINESS_INFO.email || 'support@starters4u.in' : '';
+
+    const neutralSlugLabel = targetSlug
+      ? targetSlug
+          .split(/[-_]+/)
+          .filter(Boolean)
+          .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+          .join(' ')
+      : 'Restaurant';
+
+    const resolvedName = restaurant?.name || (isFlagship ? BUSINESS_INFO.restaurantName : neutralSlugLabel);
+    const resolvedTagline =
+      (restaurant as any)?.menuDescription ||
+      restaurant?.tagline ||
+      (isFlagship ? BUSINESS_INFO.tagline : '');
 
     return {
       restaurant,
-      restaurantId: restaurant?.id || DEFAULT_FLAGSHIP_ID,
+      restaurantId: restaurant?.id || (isFlagship ? DEFAULT_FLAGSHIP_ID : ''),
       restaurantSlug: restaurant?.slug || targetSlug,
-      restaurantName: restaurant?.name || BUSINESS_INFO.restaurantName,
-      tagline: restaurant?.tagline || BUSINESS_INFO.tagline,
+      restaurantName: resolvedName,
+      tagline: resolvedTagline,
+      menuDescription: resolvedTagline,
       logoUrl:
         restaurant?.logoUrl ||
-        'https://images.unsplash.com/photo-1513104890138-7c749659a591?w=200',
+        (isFlagship ? 'https://images.unsplash.com/photo-1513104890138-7c749659a591?w=200' : ''),
       bannerUrl:
         restaurant?.bannerUrl ||
-        'https://images.unsplash.com/photo-1513104890138-7c749659a591?w=1200',
+        (isFlagship ? 'https://images.unsplash.com/photo-1513104890138-7c749659a591?w=1200' : ''),
       phone: activeBranch?.phone || restaurant?.phone || fallbackPhone,
       email: restaurant?.email || fallbackEmail,
       address: activeBranch?.address || restaurant?.address || fallbackAddress,
-      defaultBranchId: restaurant?.defaultBranchId || DEFAULT_FLAGSHIP_BRANCH_ID,
-      selectedBranchId: selectedBranchId || activeBranch?.id || DEFAULT_FLAGSHIP_BRANCH_ID,
+      defaultBranchId:
+        restaurant?.defaultBranchId ||
+        activeBranch?.id ||
+        (isFlagship ? DEFAULT_FLAGSHIP_BRANCH_ID : ''),
+      selectedBranchId:
+        selectedBranchId ||
+        activeBranch?.id ||
+        restaurant?.defaultBranchId ||
+        (isFlagship ? DEFAULT_FLAGSHIP_BRANCH_ID : ''),
       selectedBranch: activeBranch || null,
       availableBranches,
       setSelectedBranchId,
@@ -285,15 +348,24 @@ export const RestaurantProvider: React.FC<RestaurantProviderProps> = ({ children
         35,
       isCashEnabled: paymentSettings?.isCashEnabled ?? true,
       isUpiEnabled: paymentSettings?.isUpiEnabled ?? true,
-      upiId: paymentSettings?.merchantUpiId || paymentSettings?.upiId || '817962067@okbizaxis',
+      upiId:
+        paymentSettings?.merchantUpiId ||
+        paymentSettings?.upiId ||
+        (isFlagship ? '817962067@okbizaxis' : ''),
       directUpiEnabled: paymentSettings?.directUpiEnabled ?? true,
       directUpiProvider: paymentSettings?.directUpiProvider || 'GOOGLE_PAY_BUSINESS',
-      merchantUpiId: paymentSettings?.merchantUpiId || paymentSettings?.upiId || '817962067@okbizaxis',
-      merchantDisplayName: paymentSettings?.merchantDisplayName || 'MOZZ Chinese & Pizzateria',
+      merchantUpiId:
+        paymentSettings?.merchantUpiId ||
+        paymentSettings?.upiId ||
+        (isFlagship ? '817962067@okbizaxis' : ''),
+      merchantDisplayName:
+        paymentSettings?.merchantDisplayName ||
+        restaurant?.name ||
+        (isFlagship ? 'MOZZ Chinese & Pizzateria' : resolvedName),
       isOnlineEnabled: paymentSettings?.isOnlineEnabled ?? true,
       isRazorpayEnabled: paymentSettings?.isRazorpayEnabled ?? true,
       razorpayKeyId: paymentSettings?.razorpayKeyId,
-      isFlagship: !isTenantRoute || targetSlug === DEFAULT_FLAGSHIP_SLUG,
+      isFlagship,
       isSuspended,
       isActive,
       isLoadingRestaurant,
@@ -309,6 +381,7 @@ export const RestaurantProvider: React.FC<RestaurantProviderProps> = ({ children
     activeBranch,
     availableBranches,
     selectedBranchId,
+    setSelectedBranchId,
     isLoadingRestaurant,
     restaurantNotFound,
     isTenantRoute,
@@ -326,6 +399,7 @@ const DEFAULT_FALLBACK_RESTAURANT_CONTEXT: RestaurantContextType = {
   restaurantSlug: DEFAULT_FLAGSHIP_SLUG,
   restaurantName: BUSINESS_INFO.restaurantName,
   tagline: BUSINESS_INFO.tagline,
+  menuDescription: BUSINESS_INFO.tagline,
   logoUrl: 'https://images.unsplash.com/photo-1513104890138-7c749659a591?w=200',
   bannerUrl: 'https://images.unsplash.com/photo-1513104890138-7c749659a591?w=1200',
   phone: BUSINESS_INFO.telephone || '+91 99999 99999',

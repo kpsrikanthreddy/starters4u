@@ -15,40 +15,47 @@ interface LiveOrderTrackerProps {
   onBackToMenu: () => void;
 }
 
-const STAGES: {
+const buildStages = (
+  kitchenName: string,
+  isFlagship: boolean
+): {
   status: OrderStatus;
   title: string;
   subtitle: string;
   icon: string;
-}[] = [
+}[] => [
   {
     status: 'placed',
     title: 'Order Placed',
-    subtitle: 'Payment verified & sent to MOZZ Kitchen',
+    subtitle: `Payment verified & sent to ${kitchenName}`,
     icon: '📝',
   },
   {
     status: 'confirmed',
     title: 'Order Confirmed',
-    subtitle: 'Kitchen assigned your pocket pizzas & wok order',
+    subtitle: isFlagship
+      ? 'Kitchen assigned your pocket pizzas & wok order'
+      : 'Kitchen confirmed and assigned your order',
     icon: '✅',
   },
   {
     status: 'baking',
-    title: 'Baking & Cooking',
-    subtitle: 'Stone-deck oven baking Korean pocket pizzas',
+    title: isFlagship ? 'Baking & Cooking' : 'Preparing & Cooking',
+    subtitle: isFlagship
+      ? 'Stone-deck oven baking Korean pocket pizzas'
+      : 'Your dishes are being freshly prepared in the kitchen',
     icon: '🔥',
   },
   {
     status: 'packing',
     title: 'Quality Check & Thermal Packing',
-    subtitle: 'Sealed hot in thermal steam-release box for home delivery',
+    subtitle: 'Sealed hot and packed carefully for your order',
     icon: '📦',
   },
   {
     status: 'out_for_delivery',
     title: 'Out for Delivery',
-    subtitle: 'Dispatched from MOZZ Kitchen to confirmed delivery location',
+    subtitle: `Dispatched from ${kitchenName} to confirmed delivery location`,
     icon: '🛵',
   },
   {
@@ -75,8 +82,11 @@ export const LiveOrderTracker: React.FC<LiveOrderTrackerProps> = ({ onBackToMenu
   const [isCancelling, setIsCancelling] = useState(false);
   const [cancellationError, setCancellationError] = useState<string | null>(null);
   const { restaurantName, restaurantId, isFlagship } = useRestaurant();
+  const displayRestaurantName = restaurantName || (isFlagship ? 'MOZZ Chinese & Pizzateria' : 'Restaurant');
+  const kitchenLabel = isFlagship ? 'MOZZ Kitchen' : `${displayRestaurantName} Kitchen`;
+  const stages = buildStages(kitchenLabel, isFlagship);
 
-  // URL extraction & refresh persistence of orderId (supports /r/:slug/track/:orderId, ?orderId=XYZ, ?order_id=XYZ, or activeOrderId)
+  // URL extraction & refresh persistence of orderId (supports /r/:slug/track/:orderId, ?orderId=XYZ, ?order_id=XYZ, or scoped activeOrderId)
   useEffect(() => {
     let targetId: string | null = null;
     const pathname = window.location.pathname;
@@ -91,10 +101,6 @@ export const LiveOrderTracker: React.FC<LiveOrderTrackerProps> = ({ onBackToMenu
 
     if (!targetId && activeOrderId) {
       targetId = activeOrderId;
-    }
-
-    if (!targetId && typeof window !== 'undefined') {
-      targetId = localStorage.getItem('starters4u_active_order_id');
     }
 
     if (targetId) {
@@ -120,12 +126,18 @@ export const LiveOrderTracker: React.FC<LiveOrderTrackerProps> = ({ onBackToMenu
   const [sessionOrder, setSessionOrder] = useState<Order | null>(() => {
     if (activeOrder) return activeOrder;
     if (activeOrderId) return orders.find((o) => o.id === activeOrderId) || null;
-    if (typeof window !== 'undefined') {
-      const savedId = localStorage.getItem('starters4u_active_order_id');
-      if (savedId) return orders.find((o) => o.id === savedId) || null;
-    }
     return null;
   });
+
+  // Clear preserved sessionOrder whenever switching to a different restaurant
+  useEffect(() => {
+    setSessionOrder((prev) => {
+      if (prev && restaurantId && prev.restaurantId && prev.restaurantId !== restaurantId) {
+        return null;
+      }
+      return prev;
+    });
+  }, [restaurantId]);
 
   // Keep sessionOrder updated when activeOrder is present
   useEffect(() => {
@@ -252,7 +264,7 @@ export const LiveOrderTracker: React.FC<LiveOrderTrackerProps> = ({ onBackToMenu
             type="text"
             value={searchOrderId}
             onChange={(e) => setSearchOrderId(e.target.value)}
-            placeholder="e.g. MOZZ-1234"
+            placeholder={isFlagship ? 'e.g. MOZZ-1234' : 'Enter Order Number'}
             className="flex-1 bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-rose-500 uppercase"
           />
           <button
@@ -312,13 +324,13 @@ export const LiveOrderTracker: React.FC<LiveOrderTrackerProps> = ({ onBackToMenu
     switch (order.status as string) {
       case 'placed':
       case 'pending':
-        return 'Order Placed • Sent to MOZZ Kitchen';
+        return `Order Placed • Sent to ${kitchenLabel}`;
       case 'confirmed':
       case 'accepted':
         return 'Order Confirmed • Assigned to Station';
       case 'baking':
       case 'preparing':
-        return 'Baking & Cooking in Stone-Deck Oven';
+        return isFlagship ? 'Baking & Cooking in Stone-Deck Oven' : 'Preparing & Cooking Your Order';
       case 'packing':
         return 'Quality Check & Thermal Packing';
       case 'out_for_delivery':
@@ -349,7 +361,7 @@ export const LiveOrderTracker: React.FC<LiveOrderTrackerProps> = ({ onBackToMenu
             </h1>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Real-time kitchen order progress from {restaurantName || 'MOZZ Chinese & Pizzateria'}
+            Real-time kitchen order progress from {displayRestaurantName}
           </p>
         </div>
 
@@ -360,7 +372,7 @@ export const LiveOrderTracker: React.FC<LiveOrderTrackerProps> = ({ onBackToMenu
               type="text"
               value={searchOrderId}
               onChange={(e) => setSearchOrderId(e.target.value)}
-              placeholder="Search Order No (e.g. MOZZ-8901)"
+              placeholder={isFlagship ? 'Search Order No (e.g. MOZZ-8901)' : 'Search Order Number'}
               className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-900 placeholder-slate-400 uppercase focus:outline-none focus:border-rose-500 focus:bg-white w-full sm:w-48 transition"
             />
             <button
@@ -422,7 +434,7 @@ export const LiveOrderTracker: React.FC<LiveOrderTrackerProps> = ({ onBackToMenu
                       ? 'Order delivered & completed'
                       : isCancelled
                       ? 'Order cancelled'
-                      : 'Updated directly from MOZZ Restaurant POS'}
+                      : `Updated directly from ${displayRestaurantName} POS`}
                   </span>
                 </div>
                 <button
@@ -444,7 +456,7 @@ export const LiveOrderTracker: React.FC<LiveOrderTrackerProps> = ({ onBackToMenu
                   ✓
                 </div>
                 <h3 className="text-base sm:text-lg font-bold text-emerald-900">
-                  Order delivered successfully. Thank you for ordering from MOZZ!
+                  Order delivered successfully. Thank you for ordering from {displayRestaurantName}!
                 </h3>
                 <p className="text-xs text-emerald-700 font-medium">
                   Your food was delivered fresh & hot. We hope you enjoyed your meal!
@@ -480,14 +492,14 @@ export const LiveOrderTracker: React.FC<LiveOrderTrackerProps> = ({ onBackToMenu
                 </div>
 
                 <div className="space-y-4">
-                  {STAGES.map((stage, idx) => {
+                  {stages.map((stage, idx) => {
                     const isPassed = idx <= currentStageIndex;
                     const isCurrent = idx === currentStageIndex;
 
                     return (
                       <div key={stage.status} className="flex items-start gap-4 relative">
                         {/* Connecting line */}
-                        {idx < STAGES.length - 1 && (
+                        {idx < stages.length - 1 && (
                           <div
                             className={`absolute left-4 top-8 bottom-0 w-0.5 -ml-px transition-colors ${
                               idx < currentStageIndex ? 'bg-rose-500' : 'bg-slate-200'
@@ -669,7 +681,9 @@ export const LiveOrderTracker: React.FC<LiveOrderTrackerProps> = ({ onBackToMenu
               {/* WhatsApp Support */}
               <div className="pt-2">
                 <a
-                  href={`https://wa.me/?text=Hi%20MOZZ%20Team%2C%20I%20am%20tracking%20my%20Order%20%23${encodeURIComponent(displayOrderNumber)}%20total%20INR%20${(Number(order.grandTotal) || 0).toFixed(2)}`}
+                  href={`https://wa.me/?text=${encodeURIComponent(
+                    `Hi ${displayRestaurantName} Team, I am tracking my Order #${displayOrderNumber} total INR ${(Number(order.grandTotal) || 0).toFixed(2)}`
+                  )}`}
                   target="_blank"
                   rel="noreferrer"
                   className="w-full py-2.5 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold flex items-center justify-center gap-1.5 border border-emerald-200 transition"

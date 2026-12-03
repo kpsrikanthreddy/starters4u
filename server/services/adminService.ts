@@ -234,6 +234,7 @@ export async function getTenantSettings(restaurantId: string) {
 }
 
 export async function updateTenantSettings(restaurantId: string, updates: Partial<any>) {
+  const resolvedTagline = updates.menuDescription !== undefined ? updates.menuDescription : updates.tagline;
   if (isPostgresRunning()) {
     try {
       const fields: string[] = [];
@@ -252,9 +253,9 @@ export async function updateTenantSettings(restaurantId: string, updates: Partia
         fields.push(`email = $${idx++}`);
         values.push(updates.email);
       }
-      if (updates.tagline !== undefined) {
+      if (resolvedTagline !== undefined) {
         fields.push(`tagline = $${idx++}`);
-        values.push(updates.tagline);
+        values.push(resolvedTagline);
       }
       if (updates.tax_rate !== undefined) {
         fields.push(`tax_rate = $${idx++}`);
@@ -274,7 +275,11 @@ export async function updateTenantSettings(restaurantId: string, updates: Partia
 
   const idx = inMemoryDb.restaurants.findIndex((r) => r.id === restaurantId);
   if (idx !== -1) {
-    inMemoryDb.restaurants[idx] = { ...inMemoryDb.restaurants[idx], ...updates, updated_at: new Date().toISOString() };
+    const nextUpdates = { ...updates };
+    if (resolvedTagline !== undefined) {
+      nextUpdates.tagline = resolvedTagline;
+    }
+    inMemoryDb.restaurants[idx] = { ...inMemoryDb.restaurants[idx], ...nextUpdates, updated_at: new Date().toISOString() };
     return inMemoryDb.restaurants[idx];
   }
   return null;

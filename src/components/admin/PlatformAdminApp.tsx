@@ -223,6 +223,7 @@ export const PlatformAdminApp: React.FC = () => {
   const [newRestaurant, setNewRestaurant] = useState({
     name: '',
     slug: '',
+    menuDescription: '',
     ownerName: '',
     phone: '',
     address: '',
@@ -454,7 +455,11 @@ export const PlatformAdminApp: React.FC = () => {
       const res = await adminFetch(`/api/platform/restaurants/${editingRestaurantId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(editFormData),
+        body: JSON.stringify({
+          ...editFormData,
+          tagline: editFormData.cuisine,
+          menuDescription: editFormData.cuisine,
+        }),
       });
 
       const data = await res.json();
@@ -519,6 +524,8 @@ export const PlatformAdminApp: React.FC = () => {
         body: JSON.stringify({
           name: newRestaurant.name,
           slug: newRestaurant.slug?.trim() || undefined,
+          menuDescription: newRestaurant.menuDescription?.trim() || undefined,
+          tagline: newRestaurant.menuDescription?.trim() || undefined,
           ownerName: newRestaurant.ownerName,
           phone: newRestaurant.phone,
           address: newRestaurant.address,
@@ -552,6 +559,7 @@ export const PlatformAdminApp: React.FC = () => {
       setNewRestaurant({
         name: '',
         slug: '',
+        menuDescription: '',
         ownerName: '',
         phone: '',
         address: '',
@@ -1626,6 +1634,19 @@ export const PlatformAdminApp: React.FC = () => {
 
                 <div>
                   <label className="block text-slate-300 font-semibold mb-1">
+                    Menu Description / Tagline (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. BIRYANI's-PULAO's-CURRIE's-ROTI's"
+                    value={newRestaurant.menuDescription}
+                    onChange={(e) => setNewRestaurant({ ...newRestaurant, menuDescription: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-slate-300 font-semibold mb-1">
                     Contact Email (Optional)
                   </label>
                   <input
@@ -2474,11 +2495,11 @@ export const PlatformAdminApp: React.FC = () => {
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Cuisine / Tagline / SEO
+                      Menu Description / Tagline
                     </label>
                     <input
                       type="text"
-                      placeholder="e.g. North Indian, Biryani & Fast Food"
+                      placeholder="e.g. BIRYANI's-PULAO's-CURRIE's-ROTI's"
                       value={editFormData.cuisine}
                       onChange={(e) => setEditFormData({ ...editFormData, cuisine: e.target.value })}
                       className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white focus:outline-hidden focus:ring-2 focus:ring-amber-500"

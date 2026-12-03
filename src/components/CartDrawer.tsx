@@ -51,7 +51,7 @@ interface CartDrawerProps {
 }
 
 export const CartDrawer: React.FC<CartDrawerProps> = ({ onOpenCheckout }) => {
-  const { restaurant, selectedBranch, isSuspended } = useRestaurant();
+  const { restaurant, selectedBranch, isSuspended, isFlagship } = useRestaurant();
   const {
     cart,
     isCartOpen,
@@ -332,10 +332,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onOpenCheckout }) => {
   const activeKitchenCoords =
     selectedBranch?.latitude && selectedBranch?.longitude
       ? { latitude: selectedBranch.latitude, longitude: selectedBranch.longitude }
-      : MOZZ_RESTAURANT_COORDINATES;
+      : isFlagship
+      ? MOZZ_RESTAURANT_COORDINATES
+      : null;
 
   const distanceFromKitchenKm =
-    customerDetails.latitude && customerDetails.longitude
+    activeKitchenCoords && customerDetails.latitude && customerDetails.longitude
       ? calculateDistanceKm(
           activeKitchenCoords.latitude,
           activeKitchenCoords.longitude,
@@ -395,7 +397,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onOpenCheckout }) => {
                 </div>
                 <h3 className="text-base font-bold text-slate-900">Your basket is empty</h3>
                 <p className="text-xs text-slate-500 mt-1 max-w-xs">
-                  Add delicious Korean-Style Pocket Pizzas, crispy Chinese starters, or sweet dessert pizzas to start.
+                  {isFlagship
+                    ? 'Add delicious Korean-Style Pocket Pizzas, crispy Chinese starters, or sweet dessert pizzas to start.'
+                    : 'Explore the menu and add your favourite dishes to get started.'}
                 </p>
                 <button
                   onClick={() => setIsCartOpen(false)}
@@ -847,7 +851,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onOpenCheckout }) => {
                                 <div>
                                   <span className="text-emerald-600 font-medium block">Distance from Kitchen:</span>
                                   <span className="font-bold">
-                                    {distanceFromKitchenKm !== null ? `${distanceFromKitchenKm} km` : 'Near MOZZ'} (Gachibowli)
+                                    {distanceFromKitchenKm !== null
+                                      ? `${distanceFromKitchenKm} km${isFlagship ? ' (Gachibowli)' : ''}`
+                                      : isFlagship
+                                      ? 'Near MOZZ (Gachibowli)'
+                                      : 'Verified Location'}
                                   </span>
                                 </div>
                               </div>
@@ -879,19 +887,21 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onOpenCheckout }) => {
                                 >
                                   Try Again
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setShowManualPin((prev) => !prev)}
-                                  className="px-3 py-1 rounded-lg bg-white border border-rose-300 text-rose-700 hover:bg-rose-50 font-semibold text-[11px] transition cursor-pointer"
-                                >
-                                  {showManualPin ? 'Hide Area Selector' : 'Choose Gachibowli Area'}
-                                </button>
+                                {isFlagship && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowManualPin((prev) => !prev)}
+                                    className="px-3 py-1 rounded-lg bg-white border border-rose-300 text-rose-700 hover:bg-rose-50 font-semibold text-[11px] transition cursor-pointer"
+                                  >
+                                    {showManualPin ? 'Hide Area Selector' : 'Choose Gachibowli Area'}
+                                  </button>
+                                )}
                               </div>
                             </div>
                           )}
 
-                          {/* 4. Manual Gachibowli Area / Landmark Selector Fallback */}
-                          {(!customerDetails.latitude || showManualPin) && (
+                          {/* 4. Manual Area / Landmark Selector Fallback */}
+                          {isFlagship && (!customerDetails.latitude || showManualPin) && (
                             <div className="p-3 rounded-xl bg-slate-100 border border-slate-200 space-y-2">
                               <div className="flex items-center justify-between text-xs font-bold text-slate-800">
                                 <span className="flex items-center gap-1.5 text-slate-900">
@@ -981,11 +991,40 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onOpenCheckout }) => {
                             </div>
                           )}
 
+                          {!isFlagship && !customerDetails.latitude && selectedBranch?.latitude && selectedBranch?.longitude && (
+                            <div className="p-3 rounded-xl bg-slate-100 border border-slate-200 space-y-2">
+                              <p className="text-[10px] text-slate-600">
+                                If GPS is unavailable or blocked by your browser, tap below to use the outlet service area pin:
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCustomerDetails({
+                                    latitude: selectedBranch.latitude,
+                                    longitude: selectedBranch.longitude,
+                                    accuracy: 50,
+                                    locationCapturedAt: new Date().toISOString(),
+                                    locationSource: 'map_pin',
+                                  });
+                                  setLocationError(null);
+                                  setValidationError('');
+                                  setFieldErrors((prev) => ({ ...prev, location: '' }));
+                                }}
+                                className="w-full p-2 text-left rounded-lg bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-300 text-[11px] font-semibold text-slate-800 transition flex items-center justify-between shadow-2xs"
+                              >
+                                <span className="truncate">{selectedBranch.name || restaurant?.name || 'Outlet Area Pin'}</span>
+                                <span className="text-rose-600 text-[10px] font-bold">Use Pin</span>
+                              </button>
+                            </div>
+                          )}
+
                           {/* Privacy and verification reassurance note */}
                           <div className="flex items-start gap-1.5 text-[10px] text-slate-400 pt-0.5">
                             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.2" />
                             <span>
-                              GPS coordinates are used strictly to navigate our delivery rider directly to your doorstep in Gachibowli. No background tracking.
+                              {isFlagship
+                                ? 'GPS coordinates are used strictly to navigate our delivery rider directly to your doorstep in Gachibowli. No background tracking.'
+                                : 'GPS coordinates are used strictly to help navigate delivery directly to your doorstep. No background tracking.'}
                             </span>
                           </div>
                         </div>
@@ -994,71 +1033,73 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onOpenCheckout }) => {
                   </div>
                 </div>
 
-                {/* Promo Code Box */}
-                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                      <Tag className="w-3.5 h-3.5 text-rose-500" />
-                      Promo & Discounts
-                    </span>
-                    {appliedCoupon && (
-                      <button
-                        onClick={removeCoupon}
-                        className="text-[11px] text-rose-600 hover:underline font-semibold"
-                      >
-                        Remove
-                      </button>
+                {/* Promo Code Box (Flagship MOZZ coupons only) */}
+                {isFlagship && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                        <Tag className="w-3.5 h-3.5 text-rose-500" />
+                        Promo & Discounts
+                      </span>
+                      {appliedCoupon && (
+                        <button
+                          onClick={removeCoupon}
+                          className="text-[11px] text-rose-600 hover:underline font-semibold"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+
+                    {appliedCoupon ? (
+                      <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-800 flex items-center justify-between text-xs font-semibold">
+                        <div className="flex items-center gap-2">
+                          <Check className="w-4 h-4 text-emerald-600 font-bold" />
+                          <span>Code '{appliedCoupon}' Applied!</span>
+                        </div>
+                        <span className="font-bold text-emerald-700">-₹{discountAmount}</span>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={couponInput}
+                            onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                            placeholder="Enter Promo Code (e.g. MOZZFIRST)"
+                            className="flex-1 bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 placeholder-slate-400 uppercase focus:outline-none focus:border-rose-500 transition"
+                          />
+                          <button
+                            onClick={() => handleApplyCoupon(couponInput)}
+                            className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition shadow-2xs"
+                          >
+                            Apply
+                          </button>
+                        </div>
+
+                        {couponError && (
+                          <p className="text-[11px] text-rose-600 font-medium">{couponError}</p>
+                        )}
+
+                        {/* Quick 1-click pills */}
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {PROMO_COUPONS.slice(0, 3).map((cp) => (
+                            <button
+                              key={cp.code}
+                              onClick={() => handleApplyCoupon(cp.code)}
+                              className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-[10px] font-bold text-slate-700 hover:border-rose-400 hover:text-rose-600 transition flex items-center gap-1 shadow-2xs"
+                            >
+                              <span>{cp.code}</span>
+                              <span className="text-slate-400">
+                                ({cp.discountType === 'percentage' ? `${cp.discountValue}%` : `₹${cp.discountValue}`})
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </>
                     )}
                   </div>
-
-                  {appliedCoupon ? (
-                    <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-800 flex items-center justify-between text-xs font-semibold">
-                      <div className="flex items-center gap-2">
-                        <Check className="w-4 h-4 text-emerald-600 font-bold" />
-                        <span>Code '{appliedCoupon}' Applied!</span>
-                      </div>
-                      <span className="font-bold text-emerald-700">-₹{discountAmount}</span>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          value={couponInput}
-                          onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                          placeholder="Enter Promo Code (e.g. MOZZFIRST)"
-                          className="flex-1 bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 placeholder-slate-400 uppercase focus:outline-none focus:border-rose-500 transition"
-                        />
-                        <button
-                          onClick={() => handleApplyCoupon(couponInput)}
-                          className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition shadow-2xs"
-                        >
-                          Apply
-                        </button>
-                      </div>
-
-                      {couponError && (
-                        <p className="text-[11px] text-rose-600 font-medium">{couponError}</p>
-                      )}
-
-                      {/* Quick 1-click pills */}
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {PROMO_COUPONS.slice(0, 3).map((cp) => (
-                          <button
-                            key={cp.code}
-                            onClick={() => handleApplyCoupon(cp.code)}
-                            className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-[10px] font-bold text-slate-700 hover:border-rose-400 hover:text-rose-600 transition flex items-center gap-1 shadow-2xs"
-                          >
-                            <span>{cp.code}</span>
-                            <span className="text-slate-400">
-                              ({cp.discountType === 'percentage' ? `${cp.discountValue}%` : `₹${cp.discountValue}`})
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </div>
+                )}
 
                 {/* Detailed Bill Summary */}
                 <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2 text-xs">

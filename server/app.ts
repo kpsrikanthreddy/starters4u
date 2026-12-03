@@ -2925,7 +2925,13 @@ function verifySmavSaleEvent(req: express.Request): boolean {
       res.setHeader('Expires', '0');
 
       let restaurantId = (req.query.restaurant_id as string) || (req.query.restaurantId as string) || (req.headers['x-restaurant-id'] as string);
-      let branchId = (req.query.branch_id as string) || (req.query.branchId as string) || (req.headers['x-branch-id'] as string);
+      let branchId =
+        (req.query.branch_id as string) ||
+        (req.query.branchId as string) ||
+        (req.query.outlet_id as string) ||
+        (req.query.outletId as string) ||
+        (req.headers['x-branch-id'] as string) ||
+        (req.headers['x-outlet-id'] as string);
       const restaurantSlug = (req.query.restaurant as string) || (req.query.slug as string);
       const branchSlug = (req.query.branch as string) || (req.query.branch_slug as string);
       const onlyInStock = req.query.in_stock === 'true' || req.query.available_only === 'true';
@@ -2954,7 +2960,7 @@ function verifySmavSaleEvent(req: express.Request): boolean {
         restaurantId = menuService.DEFAULT_RESTAURANT_ID;
       }
 
-      // If branchSlug is provided, resolve it
+      // If branchSlug is provided, resolve it within the resolved restaurant
       if (!branchId && branchSlug) {
         if (isPostgresRunning()) {
           try {
@@ -2970,6 +2976,23 @@ function verifySmavSaleEvent(req: express.Request): boolean {
           const bInMem = inMemoryDb.restaurant_branches.find((b: any) => b.restaurant_id === restaurantId && b.slug === branchSlug.toLowerCase());
           if (bInMem) branchId = bInMem.id;
         }
+        if (!branchId) {
+          return res.status(403).json({
+            error: 'Forbidden',
+            message: 'Selected outlet/branch does not belong to this restaurant.',
+          });
+        }
+      }
+
+      // Validate explicitly provided branchId/outletId belongs to restaurantId
+      if (branchId && branchId !== 'all') {
+        const ownsBranch = await tenantService.validateBranchBelongsToRestaurant(restaurantId, branchId);
+        if (!ownsBranch) {
+          return res.status(403).json({
+            error: 'Forbidden',
+            message: 'Selected outlet/branch does not belong to this restaurant.',
+          });
+        }
       }
 
       // Default to active default branch if not specified and not explicitly requesting all branches
@@ -2982,7 +3005,7 @@ function verifySmavSaleEvent(req: express.Request): boolean {
         }
       }
 
-      const menu = await menuService.getMenu(restaurantId, branchId, onlyInStock);
+      const menu = await menuService.getMenu(restaurantId, branchId === 'all' ? undefined : branchId, onlyInStock);
       res.json(menu);
     } catch (err: any) {
       console.error('Error fetching menu:', err);
@@ -3048,14 +3071,27 @@ function verifySmavSaleEvent(req: express.Request): boolean {
         return res.status(404).json({ error: 'Restaurant not found' });
       }
 
-      const branchSlug = req.query.branch as string;
+      const requestedBranch =
+        (req.query.branch as string) ||
+        (req.query.branch_id as string) ||
+        (req.query.branchId as string) ||
+        (req.query.outlet_id as string) ||
+        (req.query.outletId as string);
       let branchId: string | undefined;
-      if (branchSlug && restaurant.branches) {
-        const branch = restaurant.branches.find((b: any) => b.slug === branchSlug || b.id === branchSlug);
-        if (branch) branchId = branch.id;
+      if (requestedBranch) {
+        const branch = (restaurant.branches || []).find(
+          (b: any) => b.slug === requestedBranch || b.id === requestedBranch
+        );
+        if (!branch) {
+          return res.status(403).json({
+            error: 'Forbidden',
+            message: 'Selected outlet/branch does not belong to this restaurant.',
+          });
+        }
+        branchId = branch.id;
       }
       if (!branchId && restaurant.branches && restaurant.branches.length > 0) {
-        branchId = restaurant.branches[0].id;
+        branchId = restaurant.defaultBranchId || restaurant.branches[0].id;
       }
 
       const onlyInStock = req.query.in_stock === 'true';
@@ -3065,6 +3101,8 @@ function verifySmavSaleEvent(req: express.Request): boolean {
           id: restaurant.id,
           name: restaurant.name,
           slug: restaurant.slug,
+          tagline: restaurant.tagline,
+          menuDescription: restaurant.menuDescription,
           logoUrl: restaurant.logoUrl,
           phone: restaurant.phone,
         },
@@ -3078,7 +3116,21 @@ function verifySmavSaleEvent(req: express.Request): boolean {
 
   app.get('/api/menu/:id', async (req, res) => {
     try {
-      const restaurantId = (req.query.restaurant_id as string) || (req.query.restaurantId as string) || 'a0000000-0000-0000-0000-000000000001';
+      let restaurantId =
+        (req.query.restaurant_id as string) ||
+        (req.query.restaurantId as string) ||
+        (req.headers['x-restaurant-id'] as string);
+      const slug = (req.query.slug as string) || (req.query.restaurant as string);
+      if (!restaurantId && slug) {
+        const resolved = await tenantService.resolveRestaurantBySlug(slug);
+        if (!resolved) {
+          return res.status(404).json({ error: 'Restaurant not found' });
+        }
+        restaurantId = resolved.id;
+      }
+      if (!restaurantId) {
+        restaurantId = menuService.DEFAULT_RESTAURANT_ID;
+      }
       const item = await menuService.getMenuItem(req.params.id, restaurantId);
       if (!item) {
         return res.status(404).json({ error: 'Menu item not found' });
@@ -3295,6 +3347,27 @@ function verifySmavSaleEvent(req: express.Request): boolean {
   // Single order tracking endpoint (Tenant-isolated and sanitized for customers)
   app.get('/api/orders/:id', async (req, res) => {
     try {
+      let requestedRestaurantId =
+        (req.query.restaurant_id as string) ||
+        (req.query.restaurantId as string) ||
+        (req.headers['x-restaurant-id'] as string) ||
+        '';
+      const requestedSlug = (req.query.slug as string) || (req.query.restaurant as string) || '';
+      const requestedBranchId =
+        (req.query.branch_id as string) ||
+        (req.query.branchId as string) ||
+        (req.query.outlet_id as string) ||
+        (req.query.outletId as string) ||
+        '';
+
+      if (!requestedRestaurantId && requestedSlug) {
+        const resolved = await tenantService.resolveRestaurantBySlug(requestedSlug);
+        if (!resolved) {
+          return res.status(404).json({ error: 'Restaurant not found' });
+        }
+        requestedRestaurantId = resolved.id;
+      }
+
       const order = await orderService.getOrderById(req.params.id);
       if (!order) {
         return res.status(404).json({ error: 'Order not found' });
@@ -3316,6 +3389,13 @@ function verifySmavSaleEvent(req: express.Request): boolean {
         }
       }
 
+      if (requestedRestaurantId && order.restaurantId && order.restaurantId !== requestedRestaurantId) {
+        return res.status(403).json({ error: 'Forbidden', message: 'Access denied: Order belongs to another restaurant.' });
+      }
+      if (requestedBranchId && order.branchId && order.branchId !== requestedBranchId) {
+        return res.status(403).json({ error: 'Forbidden', message: 'Access denied: Order belongs to another outlet.' });
+      }
+
       // Unauthenticated customer tracking: Return strictly sanitized payload
       return res.json(sanitizeOrderForCustomer(order));
     } catch (err: any) {
@@ -3330,9 +3410,18 @@ function verifySmavSaleEvent(req: express.Request): boolean {
       if (!restaurant) {
         return res.status(404).json({ error: 'Restaurant not found' });
       }
+      const requestedBranchId =
+        (req.query.branch_id as string) ||
+        (req.query.branchId as string) ||
+        (req.query.outlet_id as string) ||
+        (req.query.outletId as string) ||
+        '';
       const order = await orderService.getOrderById(req.params.id, restaurant.id);
       if (!order || (order.restaurantId && order.restaurantId !== restaurant.id)) {
         return res.status(404).json({ error: 'Order not found in this restaurant' });
+      }
+      if (requestedBranchId && order.branchId && order.branchId !== requestedBranchId) {
+        return res.status(404).json({ error: 'Order not found in this outlet' });
       }
       res.json(sanitizeOrderForCustomer(order));
     } catch (err: any) {
@@ -3354,14 +3443,34 @@ function verifySmavSaleEvent(req: express.Request): boolean {
       if (lng < -180 || lng > 180) {
         return res.status(400).json({ error: 'Longitude must be between -180 and 180' });
       }
-      const updated = await orderService.updateOrderCustomerLocation(req.params.id, {
-        latitude: lat,
-        longitude: lng,
-        address: typeof address === 'string' ? address.trim() : undefined,
-        accuracy: accuracy !== undefined && accuracy !== null && !isNaN(Number(accuracy)) ? Number(accuracy) : undefined,
-        locationCapturedAt: locationCapturedAt ? String(locationCapturedAt) : undefined,
-        locationSource: locationSource || 'device_gps',
-      });
+
+      const existingOrder = await orderService.getOrderById(req.params.id);
+      if (!existingOrder) {
+        return res.status(404).json({ error: 'Order not found' });
+      }
+
+      const requestedRestaurantId =
+        req.body.restaurantId ||
+        req.body.restaurant_id ||
+        (req.query.restaurantId as string) ||
+        (req.query.restaurant_id as string) ||
+        (req.headers['x-restaurant-id'] as string);
+      if (requestedRestaurantId && existingOrder.restaurantId && existingOrder.restaurantId !== requestedRestaurantId) {
+        return res.status(403).json({ error: 'Forbidden', message: 'Access denied: Order belongs to another restaurant.' });
+      }
+
+      const updated = await orderService.updateOrderCustomerLocation(
+        req.params.id,
+        {
+          latitude: lat,
+          longitude: lng,
+          address: typeof address === 'string' ? address.trim() : undefined,
+          accuracy: accuracy !== undefined && accuracy !== null && !isNaN(Number(accuracy)) ? Number(accuracy) : undefined,
+          locationCapturedAt: locationCapturedAt ? String(locationCapturedAt) : undefined,
+          locationSource: locationSource || 'device_gps',
+        },
+        existingOrder.restaurantId
+      );
       if (!updated) {
         return res.status(404).json({ error: 'Order not found' });
       }
@@ -3377,6 +3486,16 @@ function verifySmavSaleEvent(req: express.Request): boolean {
       const order = await orderService.getOrderById(req.params.id);
       if (!order) {
         return res.status(404).json({ error: 'Order not found' });
+      }
+
+      const requestedRestaurantId =
+        req.body.restaurantId ||
+        req.body.restaurant_id ||
+        (req.query.restaurantId as string) ||
+        (req.query.restaurant_id as string) ||
+        (req.headers['x-restaurant-id'] as string);
+      if (requestedRestaurantId && order.restaurantId && order.restaurantId !== requestedRestaurantId) {
+        return res.status(403).json({ error: 'Forbidden', message: 'Access denied: Order belongs to another restaurant.' });
       }
 
       const statusLower = (order.status || '').toLowerCase();
@@ -3415,6 +3534,27 @@ function verifySmavSaleEvent(req: express.Request): boolean {
   app.post('/api/orders', async (req, res) => {
     try {
       const { items, orderType, customer, paymentMethod } = req.body;
+
+      // Resolve restaurantId from slug if provided and verify tenant consistency
+      const incomingSlug = (req.body.restaurantSlug || req.body.slug || '').toString().trim();
+      let resolvedRestaurantId = (req.body.restaurantId || req.body.restaurant_id || (req.headers['x-restaurant-id'] as string) || '').toString().trim();
+      if (incomingSlug) {
+        const resolvedTenant = await tenantService.resolveRestaurantBySlug(incomingSlug);
+        if (!resolvedTenant) {
+          return res.status(404).json({ error: `Restaurant '${incomingSlug}' not found` });
+        }
+        if (resolvedRestaurantId && resolvedRestaurantId !== resolvedTenant.id) {
+          return res.status(403).json({ error: 'Restaurant slug and restaurant ID mismatch.' });
+        }
+        resolvedRestaurantId = resolvedTenant.id;
+      }
+      if (resolvedRestaurantId) {
+        req.body.restaurantId = resolvedRestaurantId;
+      }
+      const incomingBranchId = req.body.branchId || req.body.branch_id || req.body.outletId || req.body.outlet_id || (req.headers['x-branch-id'] as string);
+      if (incomingBranchId) {
+        req.body.branchId = incomingBranchId;
+      }
 
       if (!items || !Array.isArray(items) || items.length === 0) {
         return res.status(400).json({ error: 'Order must contain at least one item' });
@@ -3594,7 +3734,7 @@ function verifySmavSaleEvent(req: express.Request): boolean {
     requireRole(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'RESTAURANT_OWNER', 'RESTAURANT_ADMIN', 'BRANCH_MANAGER', 'CASHIER']),
     async (req, res) => {
       try {
-        const customer = await customerService.getCustomerByPhone(req.params.phone);
+        const customer = await customerService.getCustomerByPhone(req.params.phone, req.tenant.restaurantId);
         if (!customer) {
           return res.status(404).json({ error: 'Customer not found' });
         }
@@ -3607,7 +3747,22 @@ function verifySmavSaleEvent(req: express.Request): boolean {
 
   app.post('/api/customers', async (req, res) => {
     try {
-      const customer = await customerService.findOrCreateCustomer(req.body);
+      let restaurantId =
+        req.body.restaurantId ||
+        req.body.restaurant_id ||
+        (req.headers['x-restaurant-id'] as string);
+      const slug = req.body.restaurantSlug || req.body.slug;
+      if (!restaurantId && slug) {
+        const resolved = await tenantService.resolveRestaurantBySlug(String(slug));
+        if (!resolved) {
+          return res.status(404).json({ error: 'Restaurant not found' });
+        }
+        restaurantId = resolved.id;
+      }
+      const customer = await customerService.findOrCreateCustomer(
+        req.body,
+        restaurantId || menuService.DEFAULT_RESTAURANT_ID
+      );
       res.json(customer);
     } catch (err: any) {
       res.status(500).json({ error: 'Failed to save customer', details: err.message });

@@ -93,36 +93,26 @@ const CustomerApp: React.FC<CustomerAppProps> = ({ currentPath, onNavigatePath }
   const [isShapeGuideOpen, setIsShapeGuideOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
 
-  // Sync view state if URL query has ?view=track after mount
+  // Sync view state if URL query has ?view=track or /track path
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('view') === 'track' || window.location.pathname === '/track') {
-        setCurrentView('track');
-      }
-
-      const handlePop = () => {
-        const p = new URLSearchParams(window.location.search);
-        if (p.get('view') === 'track' || window.location.pathname === '/track') {
-          setCurrentView('track');
-        } else {
-          setCurrentView('page');
-        }
-      };
-      window.addEventListener('popstate', handlePop);
-      return () => window.removeEventListener('popstate', handlePop);
-    }
-  }, []);
+    const pathClean = currentPath.split('?')[0].replace(/\/$/, '') || '/';
+    const isTrack =
+      pathClean === '/track' ||
+      pathClean.startsWith('/track/') ||
+      pathClean.includes('/track') ||
+      currentPath.includes('view=track');
+    setCurrentView(isTrack ? 'track' : 'page');
+  }, [currentPath]);
 
   const handleOrderCompleted = (createdOrder: Order) => {
     setIsCheckoutOpen(false);
     setCurrentView('track');
-    if (typeof window !== 'undefined') {
-      const trackUrl = isFlagship
+    const slug = restaurantSlug || 'mozz';
+    const trackUrl =
+      isFlagship && !isTenantRoute
         ? `/?view=track&orderId=${encodeURIComponent(createdOrder.id)}`
-        : `/r/${restaurantSlug}/track/${encodeURIComponent(createdOrder.id)}`;
-      window.history.pushState({}, '', trackUrl);
-    }
+        : `/r/${slug}/track/${encodeURIComponent(createdOrder.id)}`;
+    onNavigatePath(trackUrl);
   };
 
   // Find SEO route config
@@ -139,9 +129,9 @@ const CustomerApp: React.FC<CustomerAppProps> = ({ currentPath, onNavigatePath }
         slug: restaurantSlug,
         tagline: tagline || undefined,
         logoUrl: logoUrl || undefined,
-        locality: address?.includes('Gachibowli') ? 'Gachibowli' : (address ? address.split(',')[0].trim() : 'Hyderabad'),
+        locality: address?.includes('Gachibowli') ? 'Gachibowli' : (address ? address.split(',')[0].trim() : ''),
         address: address || undefined,
-        cuisines: isFlagship ? ['Chinese', 'Pizza', 'Momos', 'Fast Food'] : ['Multi-Cuisine', 'Fast Food'],
+        cuisines: isFlagship ? ['Chinese', 'Pizza', 'Momos', 'Fast Food'] : (tagline ? [tagline] : []),
       } : null,
     });
   }, [routeConfig, normalizedPath, currentView, currentPath, isTenantRoute, restaurantNotFound, restaurantSlug, restaurantName, tagline, logoUrl, address, isFlagship]);
@@ -178,7 +168,7 @@ const CustomerApp: React.FC<CustomerAppProps> = ({ currentPath, onNavigatePath }
           <LiveOrderTracker
             onBackToMenu={() => {
               setCurrentView('page');
-              onNavigatePath(isFlagship ? '/r/mozz' : `/r/${restaurantSlug}`);
+              onNavigatePath(`/r/${restaurantSlug || 'mozz'}/menu`);
             }}
           />
         </ErrorBoundary>
@@ -378,12 +368,16 @@ const CustomerApp: React.FC<CustomerAppProps> = ({ currentPath, onNavigatePath }
       <Navbar
         currentView={currentView === 'track' ? 'track' : 'menu'}
         onNavigate={(view) => {
+          const activeSlug = restaurantSlug || 'mozz';
           if (view === 'track') {
             setCurrentView('track');
-            onNavigatePath('/track');
+            onNavigatePath(`/r/${activeSlug}/track`);
+          } else if (view === 'home') {
+            setCurrentView('page');
+            onNavigatePath(`/r/${activeSlug}`);
           } else {
             setCurrentView('page');
-            onNavigatePath(isFlagship ? '/r/mozz' : `/r/${restaurantSlug}`);
+            onNavigatePath(`/r/${activeSlug}/menu`);
           }
         }}
         onOpenShapeGuide={() => setIsShapeGuideOpen(true)}
@@ -395,12 +389,16 @@ const CustomerApp: React.FC<CustomerAppProps> = ({ currentPath, onNavigatePath }
       {/* Customer Footer with verified business info and crawlable internal links */}
       <Footer
         onNavigate={(view) => {
+          const activeSlug = restaurantSlug || 'mozz';
           if (view === 'track') {
             setCurrentView('track');
-            onNavigatePath('/track');
+            onNavigatePath(`/r/${activeSlug}/track`);
+          } else if (view === 'home') {
+            setCurrentView('page');
+            onNavigatePath(`/r/${activeSlug}`);
           } else {
             setCurrentView('page');
-            onNavigatePath(isFlagship ? '/r/mozz' : `/r/${restaurantSlug}`);
+            onNavigatePath(`/r/${activeSlug}/menu`);
           }
         }}
         onOpenShapeGuide={() => setIsShapeGuideOpen(true)}
@@ -531,10 +529,14 @@ export default function App({ initialPath }: { initialPath?: string }) {
 
   const navigateTo = (path: string) => {
     let target = path;
+    const activeSlugMatch =
+      typeof window !== 'undefined' ? window.location.pathname.match(/^\/r\/([a-zA-Z0-9_-]+)/) : null;
+    const activeSlug = activeSlugMatch ? activeSlugMatch[1].toLowerCase() : 'mozz';
+
     if (target === '/menu' || target === 'menu') {
-      target = '/r/mozz/menu';
+      target = `/r/${activeSlug}/menu`;
     } else if (target.startsWith('/menu?')) {
-      target = `/r/mozz/menu${target.slice(5)}`;
+      target = `/r/${activeSlug}/menu${target.slice(5)}`;
     }
     if (typeof window !== 'undefined') {
       window.history.pushState({}, '', target);

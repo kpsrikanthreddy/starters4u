@@ -27,8 +27,8 @@ import { SearchModal } from './SearchModal';
 import { buildCustomerNavigationUrl } from '../utils/customerNavigation';
 
 interface NavbarProps {
-  currentView: 'menu' | 'track' | string;
-  onNavigate: (view: 'menu' | 'track') => void;
+  currentView: 'home' | 'menu' | 'track' | string;
+  onNavigate: (view: 'home' | 'menu' | 'track') => void;
   onOpenShapeGuide: () => void;
 }
 
@@ -109,7 +109,9 @@ export const Navbar: React.FC<NavbarProps> = ({
             <span className="font-medium text-slate-200 truncate">
               {isFlagship
                 ? 'Korean-Style Pocket Pizzas in 3 Shapes: [R] Rectangular, [C] Circular, [S] Square!'
-                : `${restaurantName} • Fresh Craft Orders Delivered Hot & Fast!`}
+                : tagline
+                ? `${restaurantName} • ${tagline}`
+                : `${restaurantName} • Freshly Prepared Orders`}
             </span>
           </div>
 
@@ -153,7 +155,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <div className="flex items-center gap-2 sm:gap-2.5 lg:gap-3 min-w-0">
             {/* Brand Logo & Name */}
             <div
-              onClick={() => onNavigate('menu')}
+              onClick={() => onNavigate('home')}
               className="flex items-center gap-2 sm:gap-2.5 cursor-pointer group min-w-0 shrink"
               id="brand-logo"
             >
@@ -394,9 +396,17 @@ export const Navbar: React.FC<NavbarProps> = ({
                 e.stopPropagation();
                 setIsSearchModalOpen(true);
               }}
-              placeholder="Search for pizza, momos, Chinese, fried rice..."
+              placeholder={
+                isFlagship
+                  ? 'Search for pizza, momos, Chinese, fried rice...'
+                  : `Search dishes on ${restaurantName} menu...`
+              }
               className="w-full min-w-0 bg-transparent border-0 p-0 text-xs sm:text-sm text-slate-800 placeholder:text-slate-400 placeholder:truncate focus:outline-none font-medium cursor-pointer"
-              aria-label="Search for pizza, momos, Chinese, fried rice..."
+              aria-label={
+                isFlagship
+                  ? 'Search for pizza, momos, Chinese, fried rice...'
+                  : `Search dishes on ${restaurantName} menu`
+              }
             />
 
             {/* Desktop / Tablet Keyboard Shortcut Badge */}
@@ -455,7 +465,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           >
             <span className="flex items-center gap-2">
               <Search className="w-4 h-4 text-slate-950 stroke-[2.5]" />
-              <span>Search Dishes &amp; Pizzas</span>
+              <span>{isFlagship ? 'Search Dishes & Pizzas' : 'Search Menu'}</span>
             </span>
             <span className="text-[10px] px-2 py-0.5 rounded-md bg-amber-300/90 text-amber-950 font-bold uppercase tracking-wider">
               Instant
@@ -895,7 +905,8 @@ export const Navbar: React.FC<NavbarProps> = ({
         }}
         initialQuery={searchInputValue}
         onNavigateToMenu={(query) => {
-          const slug = (restaurantSlug || 'mozz').toLowerCase();
+          const slug = (restaurantSlug || (isFlagship ? 'mozz' : '')).toLowerCase();
+          if (!slug) return;
           const targetPath = query
             ? `/r/${slug}/menu?q=${encodeURIComponent(query)}`
             : `/r/${slug}/menu`;

@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { MenuItem, CartItem, Order, OrderStatus, OrderType, CustomerDetails, PaymentMethod, QRSessionInfo, EntrySource } from '../types';
-import { INITIAL_MENU, PROMO_COUPONS } from '../data/menuData';
+import { PROMO_COUPONS } from '../data/menuData';
 import { soundService } from '../utils/audio';
 import { resolveEntrySourceFromLocation } from '../utils/qrSecurity';
 import {
@@ -8,7 +8,11 @@ import {
   getStoredQrSession,
   clearStoredQrSession,
 } from '../utils/customerNavigation';
-import { useRestaurant, DEFAULT_FLAGSHIP_ID } from './RestaurantContext';
+import {
+  useRestaurant,
+  DEFAULT_FLAGSHIP_ID,
+  DEFAULT_FLAGSHIP_BRANCH_ID,
+} from './RestaurantContext';
 
 export interface CrossRestaurantConflict {
   pendingItem: CartItem;
@@ -132,8 +136,46 @@ export const isTerminalSuccessfulStatus = (status: string | undefined | null): b
   return s === 'delivered' || s === 'completed' || s === 'settled';
 };
 
-export const clearCustomerOrderSession = () => {
+export const getScopedStorageSuffix = (restaurantId: string, branchId?: string): string => {
+  return branchId ? `${restaurantId}__${branchId}` : restaurantId;
+};
+
+export const isFlagshipDefaultScope = (restaurantId: string, branchId?: string): boolean => {
+  return restaurantId === DEFAULT_FLAGSHIP_ID && (!branchId || branchId === DEFAULT_FLAGSHIP_BRANCH_ID);
+};
+
+export const getScopedCartKey = (restaurantId: string, branchId?: string): string => {
+  return isFlagshipDefaultScope(restaurantId, branchId)
+    ? LOCAL_STORAGE_KEY_CART
+    : `s4u_cart_${getScopedStorageSuffix(restaurantId, branchId)}`;
+};
+
+export const getScopedCustomerKey = (restaurantId: string, branchId?: string): string => {
+  return isFlagshipDefaultScope(restaurantId, branchId)
+    ? LOCAL_STORAGE_KEY_CUSTOMER
+    : `s4u_customer_${getScopedStorageSuffix(restaurantId, branchId)}`;
+};
+
+export const getScopedActiveOrderKey = (restaurantId: string, branchId?: string): string => {
+  return isFlagshipDefaultScope(restaurantId, branchId)
+    ? LOCAL_STORAGE_KEY_ACTIVE_ORDER
+    : `s4u_active_order_${getScopedStorageSuffix(restaurantId, branchId)}`;
+};
+
+export const clearCustomerOrderSession = (restaurantId?: string, branchId?: string) => {
   try {
+    if (restaurantId) {
+      const orderKey = getScopedActiveOrderKey(restaurantId, branchId);
+      const custKey = getScopedCustomerKey(restaurantId, branchId);
+      localStorage.removeItem(orderKey);
+      localStorage.removeItem(custKey);
+      sessionStorage.removeItem(orderKey);
+      sessionStorage.removeItem(custKey);
+      if (isFlagshipDefaultScope(restaurantId, branchId)) {
+        localStorage.removeItem('starters4u_active_order_id');
+      }
+      return;
+    }
     localStorage.removeItem(LOCAL_STORAGE_KEY_ACTIVE_ORDER);
     localStorage.removeItem(LOCAL_STORAGE_KEY_CUSTOMER);
     sessionStorage.removeItem(LOCAL_STORAGE_KEY_ACTIVE_ORDER);
@@ -150,6 +192,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     restaurantName,
     deliveryFee: restaurantDeliveryFee,
     minOrderFreeDelivery,
+    isFlagship,
+    isLoadingRestaurant,
     isSuspended,
   } = useRestaurant();
 
@@ -174,23 +218,26 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setTableSessionMessage(null);
   }, []);
 
-  // Multi-tenant Cart Isolation
-  const [cartRestaurantId, setCartRestaurantId] = useState<string | null>(restaurantId || DEFAULT_FLAGSHIP_ID);
-  const [cartRestaurantName, setCartRestaurantName] = useState<string | null>(restaurantName || 'MOZZ');
+  // Multi-tenant & outlet-isolated state keys
+  const activeScopeKey = restaurantId ? getScopedStorageSuffix(restaurantId, selectedBranchId) : '';
+  const [hydratedScope, setHydratedScope] = useState<string>('');
+  const [cartRestaurantId, setCartRestaurantId] = useState<string | null>(restaurantId || null);
+  const [cartRestaurantName, setCartRestaurantName] = useState<string | null>(restaurantName || null);
   const [crossRestaurantConflict, setCrossRestaurantConflict] = useState<CrossRestaurantConflict | null>(null);
 
-  const getCartKey = useCallback((rId: string) => {
-    return rId === DEFAULT_FLAGSHIP_ID ? LOCAL_STORAGE_KEY_CART : `s4u_cart_${rId}`;
+  const getCartKey = useCallback((rId: string, bId?: string) => {
+    return getScopedCartKey(rId, bId);
   }, []);
 
-  // Menu state loaded from PostgreSQL API
-  const [menu, setMenu] = useState<MenuItem[]>(INITIAL_MENU);
-  const [isLoadingMenu, setIsLoadingMenu] = useState(false);
+  // Menu state loaded dynamically from PostgreSQL API (never pre-seeded with MOZZ items)
+  const [menu, setMenu] = useState<MenuItem[]>([]);
+  const [isLoadingMenu, setIsLoadingMenu] = useState(true);
+  const menuFetchSeqRef = useRef(0);
 
-  // Cart state (hydration-safe: starts empty on initial render, hydrated via useEffect)
+  // Cart state (hydration-safe: starts empty on initial render, hydrated per restaurant/outlet)
   const [cart, setCart] = useState<CartItem[]>([]);
 
-  // Orders state loaded from PostgreSQL API
+  // Orders state loaded from PostgreSQL API (scoped to active restaurant/outlet)
   const [orders, setOrders] = useState<Order[]>([]);
   const [isLoadingOrders, setIsLoadingOrders] = useState(false);
 
@@ -200,19 +247,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Set to track cleaned terminal orders to ensure cleanup happens exactly once
   const cleanedOrdersRef = useRef<Set<string>>(new Set());
 
-  // Clear completed customer session state from browser storage and memory
+  // Clear completed customer session state for the active restaurant/outlet only
   const clearCompletedCustomerSession = useCallback((orderId: string) => {
     if (!orderId) return;
     if (cleanedOrdersRef.current.has(orderId)) return;
     cleanedOrdersRef.current.add(orderId);
 
-    // 1. Clear local and session storage
-    clearCustomerOrderSession();
+    // 1. Clear scoped local and session storage
+    clearCustomerOrderSession(restaurantId || undefined, selectedBranchId || undefined);
 
     // 2. Clear in-memory active order reference and customer details
     setActiveOrderId(null);
     setCustomerDetailsState(INITIAL_CUSTOMER);
-  }, []);
+  }, [restaurantId, selectedBranchId]);
 
   // Entry Source & Signed QR Session State
   const [qrSession, setQrSession] = useState<QRSessionInfo>(() => {
@@ -247,122 +294,180 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Customer details
   const [customerDetails, setCustomerDetailsState] = useState<CustomerDetails>(INITIAL_CUSTOMER);
 
-  // Client-side hydration of persisted localStorage values (guarantees zero hydration mismatch)
+  // Security hardening: Purge legacy insecure client-side admin flags once on mount
   useEffect(() => {
-    try {
-      if (typeof window !== 'undefined') {
-        const params = new URLSearchParams(window.location.search);
-        const qOrderId = params.get('orderId') || params.get('order_id');
-        const targetOrder = qOrderId || localStorage.getItem(LOCAL_STORAGE_KEY_ACTIVE_ORDER);
-        if (targetOrder) {
-          fetchOrderById(targetOrder).then((ord) => {
-            if (ord) {
-              if (isTerminalSuccessfulStatus(ord.status)) {
-                clearCompletedCustomerSession(ord.id);
-              } else {
-                setActiveOrderId(ord.id);
-              }
-            }
-          });
-        }
-      }
-    } catch {}
-
-    try {
-      const savedCustomer = localStorage.getItem(LOCAL_STORAGE_KEY_CUSTOMER);
-      if (savedCustomer) {
-        setCustomerDetailsState(JSON.parse(savedCustomer));
-      }
-    } catch {}
-
-    // Security hardening: Purge legacy insecure client-side admin flags
     try {
       localStorage.removeItem('mozz_admin_auth_v1');
     } catch {}
   }, []);
 
-  // Tenant-aware Cart Hydration & Switching
+  // Tenant- & Outlet-Isolated State Hydration when restaurantId or selectedBranchId changes
   useEffect(() => {
-    if (!restaurantId) return;
+    if (isLoadingRestaurant || !restaurantId || !activeScopeKey) {
+      return;
+    }
+
+    // Prevent persistence effects from writing previous restaurant's state into the new scope
+    setHydratedScope('');
+    setAppliedCoupon(null);
+    setCrossRestaurantConflict(null);
+    setOrders([]);
+
+    // 1. Hydrate scoped Cart
     try {
-      const key = getCartKey(restaurantId);
-      const saved = localStorage.getItem(key);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setCart(parsed);
-          setCartRestaurantId(restaurantId);
-          setCartRestaurantName(restaurantName);
-          return;
-        }
-      }
-      setCart([]);
-      setCartRestaurantId(restaurantId);
-      setCartRestaurantName(restaurantName);
+      const cartKey = getCartKey(restaurantId, selectedBranchId);
+      const savedCart = localStorage.getItem(cartKey);
+      const parsedCart = savedCart ? JSON.parse(savedCart) : [];
+      setCart(Array.isArray(parsedCart) ? parsedCart : []);
     } catch {
       setCart([]);
     }
-  }, [restaurantId, restaurantName, getCartKey]);
+    setCartRestaurantId(restaurantId);
+    setCartRestaurantName(restaurantName);
 
-  // Sync cart to local storage under restaurant's key
-  useEffect(() => {
-    if (!restaurantId) return;
+    // 2. Hydrate scoped Customer Details & Delivery Details
     try {
-      const key = getCartKey(restaurantId);
-      if (cart.length > 0) {
-        localStorage.setItem(key, JSON.stringify(cart));
-        if (restaurantId === DEFAULT_FLAGSHIP_ID) {
-          localStorage.setItem(LOCAL_STORAGE_KEY_CART, JSON.stringify(cart));
-        }
+      const custKey = getScopedCustomerKey(restaurantId, selectedBranchId);
+      const savedCustomer = localStorage.getItem(custKey);
+      if (savedCustomer) {
+        setCustomerDetailsState({ ...INITIAL_CUSTOMER, ...JSON.parse(savedCustomer) });
       } else {
-        localStorage.removeItem(key);
-        if (restaurantId === DEFAULT_FLAGSHIP_ID) {
-          localStorage.removeItem(LOCAL_STORAGE_KEY_CART);
-        }
+        setCustomerDetailsState(INITIAL_CUSTOMER);
+      }
+    } catch {
+      setCustomerDetailsState(INITIAL_CUSTOMER);
+    }
+
+    // 3. Hydrate scoped Active Order ID (from URL or scoped storage)
+    let targetOrder: string | null = null;
+    try {
+      if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        const qOrderId = params.get('orderId') || params.get('order_id');
+        const pathTrackMatch = window.location.pathname.match(/\/track\/([^/?#]+)/);
+        const pathOrderId = pathTrackMatch ? decodeURIComponent(pathTrackMatch[1]) : null;
+        const orderKey = getScopedActiveOrderKey(restaurantId, selectedBranchId);
+        targetOrder = qOrderId || pathOrderId || localStorage.getItem(orderKey);
       }
     } catch {}
-  }, [cart, restaurantId, getCartKey]);
+
+    setActiveOrderId(targetOrder || null);
+    setHydratedScope(activeScopeKey);
+
+    if (targetOrder) {
+      const scopeRestId = restaurantId;
+      const scopeSlug = restaurantSlug;
+      const orderParams = new URLSearchParams();
+      if (scopeRestId) orderParams.set('restaurantId', scopeRestId);
+      if (scopeSlug) orderParams.set('slug', scopeSlug);
+      fetch(`/api/orders/${encodeURIComponent(targetOrder)}?${orderParams.toString()}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((ord: Order | null) => {
+          if (!ord) {
+            if (!window.location.pathname.includes('/track/')) {
+              setActiveOrderId(null);
+            }
+            return;
+          }
+          if (ord.restaurantId && ord.restaurantId !== scopeRestId) {
+            setActiveOrderId(null);
+            return;
+          }
+          setOrders((prev) => [ord, ...prev.filter((o) => o.id !== ord.id)]);
+          if (isTerminalSuccessfulStatus(ord.status)) {
+            clearCompletedCustomerSession(ord.id);
+          } else {
+            setActiveOrderId(ord.id);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [
+    isLoadingRestaurant,
+    restaurantId,
+    restaurantSlug,
+    selectedBranchId,
+    restaurantName,
+    activeScopeKey,
+    getCartKey,
+    clearCompletedCustomerSession,
+  ]);
+
+  // Sync cart to local storage strictly under the hydrated restaurant+outlet key
+  useEffect(() => {
+    if (!restaurantId || !activeScopeKey || hydratedScope !== activeScopeKey) return;
+    try {
+      const key = getCartKey(restaurantId, selectedBranchId);
+      if (cart.length > 0) {
+        localStorage.setItem(key, JSON.stringify(cart));
+      } else {
+        localStorage.removeItem(key);
+      }
+    } catch {}
+  }, [cart, restaurantId, selectedBranchId, activeScopeKey, hydratedScope, getCartKey]);
 
   // ==========================================================
   // API DATA FETCHING (PostgreSQL as Source of Truth)
   // ==========================================================
 
-  // 1. Fetch Menu from /api/menu (Tenant-scoped)
+  // 1. Fetch Menu from /api/menu (Strictly scoped by restaurant_id & outlet/branch_id)
   const refreshMenu = useCallback(async () => {
+    if (isLoadingRestaurant || !restaurantId) {
+      setMenu([]);
+      setIsLoadingMenu(true);
+      return;
+    }
+
+    const seq = ++menuFetchSeqRef.current;
     try {
       setIsLoadingMenu(true);
       const params = new URLSearchParams();
       params.set('_t', String(Date.now()));
-      if (restaurantId) params.set('restaurantId', restaurantId);
-      if (selectedBranchId) params.set('branchId', selectedBranchId);
+      params.set('restaurantId', restaurantId);
+      if (selectedBranchId) {
+        params.set('branchId', selectedBranchId);
+        params.set('outletId', selectedBranchId);
+      }
 
       const res = await fetch(`/api/menu?${params.toString()}`, {
         cache: 'no-store',
         headers: {
           'Cache-Control': 'no-cache, no-store, must-revalidate',
           Pragma: 'no-cache',
+          'X-Restaurant-Id': restaurantId,
+          ...(selectedBranchId ? { 'X-Branch-Id': selectedBranchId } : {}),
         },
       });
+      if (seq !== menuFetchSeqRef.current) return;
+
       if (res.ok) {
         const data = await res.json();
+        if (seq !== menuFetchSeqRef.current) return;
         if (Array.isArray(data)) {
-          // Live PostgreSQL data as source of truth.
+          // Live PostgreSQL data as source of truth — strictly for the active restaurant/outlet
           setMenu(data);
         } else {
           console.error('[StoreContext] Invalid payload from GET /api/menu, expected array, got:', typeof data);
+          setMenu([]);
         }
       } else {
         console.error(`[StoreContext] Failed to load menu from GET /api/menu. HTTP ${res.status} ${res.statusText}`);
+        setMenu([]);
       }
     } catch (err) {
+      if (seq !== menuFetchSeqRef.current) return;
       console.error('[StoreContext] Network exception fetching GET /api/menu:', err);
+      setMenu([]);
     } finally {
-      setIsLoadingMenu(false);
+      if (seq === menuFetchSeqRef.current) {
+        setIsLoadingMenu(false);
+      }
     }
-  }, [restaurantId, selectedBranchId]);
+  }, [isLoadingRestaurant, restaurantId, selectedBranchId]);
 
-  // Initial & Dependency Load: Load storefront menu
+  // Clear previous restaurant's menu immediately on restaurant/outlet switch and fetch fresh scoped menu
   useEffect(() => {
+    setMenu([]);
     refreshMenu();
   }, [refreshMenu]);
 
@@ -585,27 +690,35 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     soundService.playChime('pop');
   };
 
-  // Local storage sync for activeOrderId
-
+  // Scoped local storage sync for activeOrderId (per restaurant & outlet)
   useEffect(() => {
+    if (!restaurantId || !activeScopeKey || hydratedScope !== activeScopeKey) return;
     try {
+      const orderKey = getScopedActiveOrderKey(restaurantId, selectedBranchId);
       if (activeOrderId) {
-        localStorage.setItem(LOCAL_STORAGE_KEY_ACTIVE_ORDER, activeOrderId);
+        localStorage.setItem(orderKey, activeOrderId);
       } else {
-        localStorage.removeItem(LOCAL_STORAGE_KEY_ACTIVE_ORDER);
+        localStorage.removeItem(orderKey);
       }
     } catch {}
-  }, [activeOrderId]);
+  }, [activeOrderId, restaurantId, selectedBranchId, activeScopeKey, hydratedScope]);
 
+  // Scoped local storage sync for customerDetails & delivery details (per restaurant & outlet)
   useEffect(() => {
+    if (!restaurantId || !activeScopeKey || hydratedScope !== activeScopeKey) return;
     try {
-      if (customerDetails.name?.trim() || customerDetails.phone?.trim()) {
-        localStorage.setItem(LOCAL_STORAGE_KEY_CUSTOMER, JSON.stringify(customerDetails));
+      const custKey = getScopedCustomerKey(restaurantId, selectedBranchId);
+      if (
+        customerDetails.name?.trim() ||
+        customerDetails.phone?.trim() ||
+        customerDetails.address?.trim()
+      ) {
+        localStorage.setItem(custKey, JSON.stringify(customerDetails));
       } else {
-        localStorage.removeItem(LOCAL_STORAGE_KEY_CUSTOMER);
+        localStorage.removeItem(custKey);
       }
     } catch {}
-  }, [customerDetails]);
+  }, [customerDetails, restaurantId, selectedBranchId, activeScopeKey, hydratedScope]);
 
   // Proactive listener: If the current active order reaches terminal successful status (delivered/completed/settled),
   // automatically clear the browser customer session immediately.
@@ -720,8 +833,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (proceed) {
       if (cartRestaurantId) {
         try {
-          localStorage.removeItem(getCartKey(cartRestaurantId));
-          if (cartRestaurantId === DEFAULT_FLAGSHIP_ID) {
+          localStorage.removeItem(getCartKey(cartRestaurantId, selectedBranchId));
+          if (isFlagshipDefaultScope(cartRestaurantId, selectedBranchId)) {
             localStorage.removeItem(LOCAL_STORAGE_KEY_CART);
           }
         } catch {}
@@ -782,7 +895,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const tax = Math.round(subtotal * (taxRate / 100) * 100) / 100;
 
   let discountAmount = 0;
-  if (appliedCoupon && subtotal > 0) {
+  if (isFlagship && appliedCoupon && subtotal > 0) {
     const coupon = PROMO_COUPONS.find((c) => c.code.toUpperCase() === appliedCoupon.toUpperCase());
     if (coupon && subtotal >= coupon.minOrder) {
       if (coupon.discountType === 'percentage') {
@@ -797,6 +910,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const itemCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
   const applyCoupon = (code: string) => {
+    if (!isFlagship) {
+      return { success: false, message: 'No promo codes are currently active for this restaurant.' };
+    }
     const found = PROMO_COUPONS.find((c) => c.code.toUpperCase() === code.trim().toUpperCase());
     if (!found) {
       return { success: false, message: 'Invalid promo code. Try MOZZFIRST or KOREANLOVE!' };
@@ -837,9 +953,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       ? 'paid'
       : 'pending';
 
+    const resolvedRestId = restaurantId || (isFlagship ? DEFAULT_FLAGSHIP_ID : '');
+    if (!resolvedRestId) {
+      throw new Error('Unable to identify active restaurant. Please refresh and try again.');
+    }
+
     const payload = {
-      restaurantId: restaurantId || DEFAULT_FLAGSHIP_ID,
+      restaurantId: resolvedRestId,
+      restaurantSlug: restaurantSlug || undefined,
       branchId: selectedBranchId || undefined,
+      outletId: selectedBranchId || undefined,
       items: cart,
       orderType,
       entrySource: qrSession.source,
@@ -928,8 +1051,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/cancel`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: reason || 'Cancelled by customer (wrongly placed)' }),
+        headers: {
+          'Content-Type': 'application/json',
+          ...(restaurantId ? { 'X-Restaurant-Id': restaurantId } : {}),
+        },
+        body: JSON.stringify({
+          reason: reason || 'Cancelled by customer (wrongly placed)',
+          restaurantId: restaurantId || undefined,
+        }),
       });
       if (res.ok) {
         const updatedOrder: Order = await res.json();
@@ -955,9 +1084,21 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const fetchOrderById = useCallback(async (orderId: string): Promise<Order | null> => {
     if (!orderId) return null;
     try {
-      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}`);
+      const params = new URLSearchParams();
+      if (restaurantId) params.set('restaurantId', restaurantId);
+      if (restaurantSlug) params.set('slug', restaurantSlug);
+      const queryStr = params.toString();
+      const url = queryStr
+        ? `/api/orders/${encodeURIComponent(orderId)}?${queryStr}`
+        : `/api/orders/${encodeURIComponent(orderId)}`;
+      const res = await fetch(url, {
+        headers: restaurantId ? { 'X-Restaurant-Id': restaurantId } : undefined,
+      });
       if (res.ok) {
         const ord: Order = await res.json();
+        if (restaurantId && ord.restaurantId && ord.restaurantId !== restaurantId) {
+          return null;
+        }
         setOrders((prev) => {
           const exists = prev.some((o) => o.id === ord.id);
           if (exists) {
@@ -966,7 +1107,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           return [ord, ...prev];
         });
         if (isTerminalSuccessfulStatus(ord.status)) {
-          const savedActive = typeof window !== 'undefined' ? localStorage.getItem(LOCAL_STORAGE_KEY_ACTIVE_ORDER) : null;
+          const orderKey = restaurantId
+            ? getScopedActiveOrderKey(restaurantId, selectedBranchId)
+            : LOCAL_STORAGE_KEY_ACTIVE_ORDER;
+          const savedActive = typeof window !== 'undefined' ? localStorage.getItem(orderKey) : null;
           if (savedActive === ord.id || activeOrderId === ord.id) {
             clearCompletedCustomerSession(ord.id);
           }
@@ -977,7 +1121,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       console.error('[StoreContext] Error fetching order by ID:', err);
     }
     return null;
-  }, [activeOrderId, clearCompletedCustomerSession]);
+  }, [restaurantId, restaurantSlug, selectedBranchId, activeOrderId, clearCompletedCustomerSession]);
 
   const refreshOrders = useCallback(async () => {
     if (activeOrderId) {
@@ -993,8 +1137,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       try {
         const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/location`, {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(location),
+          headers: {
+            'Content-Type': 'application/json',
+            ...(restaurantId ? { 'X-Restaurant-Id': restaurantId } : {}),
+          },
+          body: JSON.stringify({
+            ...location,
+            restaurantId: restaurantId || undefined,
+          }),
         });
         if (res.ok) {
           const updated: Order = await res.json();
@@ -1006,7 +1156,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       return null;
     },
-    []
+    [restaurantId]
   );
 
   const deleteOrder = async (orderId: string) => {

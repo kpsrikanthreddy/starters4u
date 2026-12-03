@@ -903,6 +903,7 @@ export async function initializeDatabase(): Promise<{ success: boolean; mode: st
           'migrations/012_restaurant_whatsapp_coexistence.sql',
           'migrations/013_whatsapp_business_number.sql',
           'migrations/014_smav_sync_reliability.sql',
+          'migrations/016_restaurant_menu_description_maatidum.sql',
         ];
 
         for (const relMig of migrationFiles) {

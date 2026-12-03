@@ -20,6 +20,8 @@ export interface ProvisionRestaurantInput {
   address: string;
   slug?: string;
   email?: string;
+  tagline?: string;
+  menuDescription?: string;
   latitude?: number;
   longitude?: number;
   subscriptionPlan?: 'starter' | 'growth' | 'enterprise' | string;
@@ -327,6 +329,8 @@ export async function provisionNewRestaurant(input: ProvisionRestaurantInput): P
   const subscriptionId = crypto.randomUUID();
   const tableId = crypto.randomUUID();
 
+  const tagline = (input.menuDescription ?? input.tagline ?? '').trim() || null;
+
   // Compute secure initial password hash (default PIN '8888')
   const defaultPinHash = await hashPassword('8888', 12);
 
@@ -343,11 +347,11 @@ export async function provisionNewRestaurant(input: ProvisionRestaurantInput): P
       // A. Create Restaurant
       await client.query(
         `INSERT INTO restaurants (
-          id, name, slug, phone, email, owner_name, status, currency, tax_rate, created_at, updated_at
+          id, name, slug, phone, email, owner_name, tagline, status, currency, tax_rate, created_at, updated_at
         ) VALUES (
-          $1, $2, $3, $4, $5, $6, 'active', 'INR', 5.0, NOW(), NOW()
+          $1, $2, $3, $4, $5, $6, $7, 'active', 'INR', 5.0, NOW(), NOW()
         )`,
-        [restaurantId, name, slug, phone, email, ownerName]
+        [restaurantId, name, slug, phone, email, ownerName, tagline]
       );
 
       // B. Create Main Branch
@@ -473,6 +477,7 @@ export async function provisionNewRestaurant(input: ProvisionRestaurantInput): P
         phone,
         email,
         owner_name: ownerName,
+        tagline: tagline || undefined,
         status: 'active',
         currency: 'INR',
         tax_rate: 5.0,
@@ -946,6 +951,7 @@ export interface PlatformRestaurantUpdatePayload {
   pincode?: string;
   cuisine?: string;
   tagline?: string;
+  menuDescription?: string;
   logoUrl?: string;
   businessHours?: any;
   isPublicStorefrontActive?: boolean;
@@ -973,6 +979,7 @@ export async function updatePlatformRestaurantDetails(
     address,
     cuisine,
     tagline,
+    menuDescription,
     logoUrl,
     businessHours,
     status,
@@ -982,6 +989,8 @@ export async function updatePlatformRestaurantDetails(
     taxRate,
     currency,
   } = payload;
+
+  const resolvedTagline = menuDescription !== undefined ? menuDescription : (tagline !== undefined ? tagline : cuisine);
 
   if (isPostgresRunning()) {
     try {
@@ -1003,7 +1012,7 @@ export async function updatePlatformRestaurantDetails(
           phone || null,
           email || null,
           logoUrl || null,
-          tagline || cuisine || null,
+          resolvedTagline !== undefined ? resolvedTagline : null,
           currency || null,
           taxRate !== undefined ? taxRate : null,
           status || null,
@@ -1096,7 +1105,7 @@ export async function updatePlatformRestaurantDetails(
     if (phone) rest.phone = phone;
     if (email) rest.email = email;
     if (logoUrl) rest.logo_url = logoUrl;
-    if (tagline || cuisine) rest.tagline = tagline || cuisine;
+    if (resolvedTagline !== undefined) rest.tagline = resolvedTagline;
     if (currency) rest.currency = currency;
     if (taxRate !== undefined) rest.tax_rate = taxRate;
     if (status) rest.status = status;

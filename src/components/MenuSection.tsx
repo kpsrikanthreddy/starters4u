@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useRef, useCallback, useEffect } from 'react';
 import { useStore } from '../context/StoreContext';
+import { useRestaurant } from '../context/RestaurantContext';
 import { FoodCategory, DietaryType, PizzaShape } from '../types';
 import { FoodCard } from './FoodCard';
 import {
@@ -31,6 +32,8 @@ export const MenuSection: React.FC<MenuSectionProps> = ({
   onOpenShapeGuide,
 }) => {
   const { menu } = useStore();
+  const { isFlagship, restaurantName } = useRestaurant();
+  const hasPocketPizzas = isFlagship || menu.some((item) => item.isPocketPizza);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [dietaryFilter, setDietaryFilter] = useState<DietaryType | 'all'>('all');
@@ -206,7 +209,11 @@ export const MenuSection: React.FC<MenuSectionProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search Margherita, Chicken 65, Fried Rice..."
+            placeholder={
+              isFlagship
+                ? 'Search Margherita, Chicken 65, Fried Rice...'
+                : `Search dishes at ${restaurantName || 'this restaurant'}...`
+            }
             className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-8 py-2 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-rose-500 focus:bg-white transition"
           />
           {searchQuery && (
@@ -248,13 +255,15 @@ export const MenuSection: React.FC<MenuSectionProps> = ({
           </button>
 
           {/* Shape Guide Trigger */}
-          <button
-            onClick={onOpenShapeGuide}
-            className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-300/80 text-amber-800 hover:bg-amber-100 font-bold transition flex items-center gap-1"
-          >
-            <Layers className="w-3.5 h-3.5 text-amber-600" />
-            <span>Shapes [R, C, S]</span>
-          </button>
+          {hasPocketPizzas && (
+            <button
+              onClick={onOpenShapeGuide}
+              className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-300/80 text-amber-800 hover:bg-amber-100 font-bold transition flex items-center gap-1"
+            >
+              <Layers className="w-3.5 h-3.5 text-amber-600" />
+              <span>Shapes [R, C, S]</span>
+            </button>
+          )}
         </div>
       </div>
 

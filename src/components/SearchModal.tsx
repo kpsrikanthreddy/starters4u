@@ -40,15 +40,17 @@ export const SearchModal: React.FC<SearchModalProps> = ({
   initialQuery = '',
 }) => {
   const { menu, cart, itemCount, setIsCartOpen, addToCart, openCustomizer, qrSession } = useStore();
-  const { isFlagship, restaurantSlug, getTenantUrl } = useRestaurant();
+  const { isFlagship, restaurantSlug, restaurantName } = useRestaurant();
   const [query, setQuery] = useState(initialQuery);
   const [dietaryFilter, setDietaryFilter] = useState<DietaryType | 'all'>('all');
   const inputRef = useRef<HTMLInputElement>(null);
 
   const popularTags = useMemo(() => {
     if (isFlagship) return POPULAR_SEARCH_TAGS;
-    const itemNames = menu.slice(0, 8).map((m) => m.name);
-    return itemNames.length > 0 ? itemNames : POPULAR_SEARCH_TAGS;
+    return menu
+      .filter((m) => m.inStock !== false)
+      .slice(0, 8)
+      .map((m) => m.name);
   }, [isFlagship, menu]);
 
   // Auto-focus input on open and sync initialQuery
@@ -125,7 +127,11 @@ export const SearchModal: React.FC<SearchModalProps> = ({
     if (onNavigateToMenu) {
       onNavigateToMenu(trimmed);
     } else {
-      const slug = (restaurantSlug || 'mozz').toLowerCase();
+      const slug = (restaurantSlug || (isFlagship ? 'mozz' : '')).toLowerCase();
+      if (!slug) {
+        onClose();
+        return;
+      }
       const menuPath = trimmed
         ? `/r/${slug}/menu?q=${encodeURIComponent(trimmed)}`
         : `/r/${slug}/menu`;
@@ -148,7 +154,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Search Dishes and Pizzas"
+        aria-label={isFlagship ? 'Search Dishes and Pizzas' : `Search ${restaurantName} Menu`}
         className="relative w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-stone-200 overflow-hidden flex flex-col max-h-[82vh] z-10 animate-in fade-in zoom-in-95 duration-150"
       >
         {/* Search Header Bar */}
@@ -166,7 +172,11 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search for pizza, momos, Chinese, fried rice..."
+                placeholder={
+                  isFlagship
+                    ? 'Search for pizza, momos, Chinese, fried rice...'
+                    : `Search dishes on ${restaurantName} menu...`
+                }
                 className="w-full pl-3 pr-8 py-2 sm:py-2.5 bg-white border border-stone-300 rounded-xl text-xs sm:text-sm md:text-base text-stone-900 placeholder:text-stone-400 placeholder:truncate focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-amber-500 font-medium h-10 sm:h-11"
               />
               {query && (
@@ -265,8 +275,8 @@ export const SearchModal: React.FC<SearchModalProps> = ({
           </div>
         </div>
 
-        {/* Popular searches suggestions (shown when query is empty) */}
-        {!query && (
+        {/* Popular searches suggestions (shown when query is empty and tags exist) */}
+        {!query && popularTags.length > 0 && (
           <div className="px-4 py-2.5 bg-amber-50/50 border-b border-amber-100 flex items-center gap-2 overflow-x-auto scrollbar-none text-xs">
             <span className="font-bold text-amber-950 shrink-0 flex items-center gap-1">
               <Sparkles className="w-3 h-3 text-amber-600" /> Popular:
@@ -291,9 +301,13 @@ export const SearchModal: React.FC<SearchModalProps> = ({
           {searchResults.length === 0 ? (
             <div className="text-center py-12 px-4">
               <Utensils className="w-10 h-10 text-stone-300 mx-auto mb-2.5" />
-              <p className="text-sm font-bold text-stone-800">No dishes match “{query}”</p>
+              <p className="text-sm font-bold text-stone-800">
+                {query ? `No dishes match “${query}”` : 'No dishes available right now'}
+              </p>
               <p className="text-xs text-stone-500 mt-1">
-                Try searching for general keywords like “paneer”, “chicken”, “rice”, or “pizza”.
+                {isFlagship
+                  ? 'Try searching for general keywords like “paneer”, “chicken”, “rice”, or “pizza”.'
+                  : 'Try searching by dish name or category from this menu.'}
               </p>
               <button
                 type="button"
@@ -411,7 +425,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
         {/* Modal Footer: Link to Full Menu */}
         <div className="p-3 sm:p-4 bg-stone-50 border-t border-stone-200 flex items-center justify-between gap-3">
           <span className="text-xs text-stone-500">
-            Need advanced filters and shapes?
+            {isFlagship ? 'Need advanced filters and shapes?' : 'Explore all categories & filters'}
           </span>
           <button
             type="button"

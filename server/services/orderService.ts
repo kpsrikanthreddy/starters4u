@@ -16,7 +16,11 @@ import {
 } from './deliveryPricingEngine.js';
 import type { PriceSnapshot } from './deliveryPricingEngine.js';
 import { paymentLedgerService } from '../payments/paymentLedgerService.js';
-import { getRestaurantPaymentSettings } from './tenantService.js';
+import {
+  getRestaurantPaymentSettings,
+  validateBranchBelongsToRestaurant,
+  resolveTenantContext,
+} from './tenantService.js';
 import {
   scheduleOrderFeedback,
   getFeedbackRequestForOrder,
@@ -337,7 +341,7 @@ export async function assembleOrderObject(
 
 export async function createOrder(payload: CreateOrderPayload): Promise<Order> {
   let restaurantId = payload.restaurantId || DEFAULT_RESTAURANT_ID;
-  let branchId = payload.branchId || DEFAULT_BRANCH_ID;
+  let branchId: string = payload.branchId || (payload as any).outletId || '';
   let orderType = payload.orderType;
   let entrySource: EntrySource = payload.entrySource || 'customer_web';
   let tableNumber: string | undefined = payload.tableNumber || payload.qrSession?.tableNumber;
@@ -469,23 +473,60 @@ export async function createOrder(payload: CreateOrderPayload): Promise<Order> {
     }
   }
 
-  // 1c. Validate channel service mode enablement
-  await validateServiceMode(restaurantId, branchId, orderType);
+  // 1b-2. Validate or resolve outlet/branch strictly within the active restaurant
+  if (branchId) {
+    const ownsBranch = await validateBranchBelongsToRestaurant(restaurantId, branchId);
+    if (!ownsBranch) {
+      throw new Error('Selected outlet/branch does not belong to this restaurant.');
+    }
+  } else if (restaurantId === DEFAULT_RESTAURANT_ID) {
+    branchId = DEFAULT_BRANCH_ID;
+  } else {
+    const tenantCtx = await resolveTenantContext(restaurantId);
+    if (tenantCtx?.defaultBranchId) {
+      branchId = tenantCtx.defaultBranchId;
+    }
+  }
 
-  // 1d. Strict Cart Item Tenant Isolation: verify all items belong to this restaurant
+  // 1c. Validate channel service mode enablement
+  await validateServiceMode(restaurantId, branchId || undefined, orderType);
+
+  // 1d. Strict Cart Item Tenant & Outlet Isolation: verify all items belong to this restaurant/outlet
   for (const it of payload.items) {
-    const menuItemId = it.menuItem?.id || (it as any).id;
+    const menuItemId =
+      it.menuItem?.id ||
+      (it as any).menuItemId ||
+      (it as any).menu_item_id ||
+      (it as any).id ||
+      it.menuItem?.itemCode;
     if (menuItemId) {
       const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(menuItemId);
-      if (isPostgresRunning() && isUuid) {
-        const itemCheck = await query(`SELECT restaurant_id FROM menu_items WHERE id = $1 LIMIT 1`, [menuItemId]);
-        if (itemCheck.rows.length > 0 && itemCheck.rows[0].restaurant_id !== restaurantId) {
-          throw new Error('Cart contains items from another restaurant. Cross-restaurant orders are not permitted.');
+      if (isPostgresRunning()) {
+        const itemCheck = isUuid
+          ? await query(`SELECT restaurant_id, branch_id FROM menu_items WHERE id = $1 LIMIT 1`, [menuItemId])
+          : await query(`SELECT restaurant_id, branch_id FROM menu_items WHERE item_code = $1 OR id::text = $1`, [menuItemId]);
+
+        if (itemCheck.rows.length > 0) {
+          const matchingRow = itemCheck.rows.find((r: any) => r.restaurant_id === restaurantId);
+          if (!matchingRow) {
+            throw new Error('Cart contains items from another restaurant. Cross-restaurant orders are not permitted.');
+          }
+          if (matchingRow.branch_id && branchId && matchingRow.branch_id !== branchId) {
+            throw new Error('Cart contains items from another outlet. Cross-outlet orders are not permitted.');
+          }
         }
       } else {
-        const item = inMemoryDb.menu_items.find((m) => m.id === menuItemId);
-        if (item && item.restaurant_id && item.restaurant_id !== restaurantId) {
-          throw new Error('Cart contains items from another restaurant. Cross-restaurant orders are not permitted.');
+        const matchingItems = inMemoryDb.menu_items.filter(
+          (m) => m.id === menuItemId || (m as any).item_code === menuItemId
+        );
+        if (matchingItems.length > 0) {
+          const ownedItem = matchingItems.find((m) => (m.restaurant_id || DEFAULT_RESTAURANT_ID) === restaurantId);
+          if (!ownedItem) {
+            throw new Error('Cart contains items from another restaurant. Cross-restaurant orders are not permitted.');
+          }
+          if ((ownedItem as any).branch_id && branchId && (ownedItem as any).branch_id !== branchId) {
+            throw new Error('Cart contains items from another outlet. Cross-outlet orders are not permitted.');
+          }
         }
       }
     }
@@ -505,7 +546,12 @@ export async function createOrder(payload: CreateOrderPayload): Promise<Order> {
     let resolvedMenuItemUuid: string | null = null;
     let baseItemPrice = 0;
     let itemName = it.menuItem?.name || (it as any).name || 'Item';
-    const rawItemId = it.menuItem?.id || (it as any).id || it.menuItem?.itemCode;
+    const rawItemId =
+      it.menuItem?.id ||
+      (it as any).menuItemId ||
+      (it as any).menu_item_id ||
+      (it as any).id ||
+      it.menuItem?.itemCode;
 
     // Fetch authoritative base price from DB or in-memory
     if (rawItemId) {
@@ -513,7 +559,10 @@ export async function createOrder(payload: CreateOrderPayload): Promise<Order> {
         const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawItemId);
         let itemRow: any = null;
         if (isUuid) {
-          const res = await query(`SELECT id, name, price, price_r, price_c, price_s FROM menu_items WHERE id = $1 LIMIT 1`, [rawItemId]);
+          const res = await query(
+            `SELECT id, name, price, price_r, price_c, price_s FROM menu_items WHERE id = $1 AND restaurant_id = $2 LIMIT 1`,
+            [rawItemId, restaurantId]
+          );
           if (res.rows.length > 0) itemRow = res.rows[0];
         } else {
           const res = await query(`SELECT id, name, price, price_r, price_c, price_s FROM menu_items WHERE (item_code = $1 OR id::text = $1) AND restaurant_id = $2 LIMIT 1`, [rawItemId, restaurantId]);
@@ -534,7 +583,11 @@ export async function createOrder(payload: CreateOrderPayload): Promise<Order> {
           }
         }
       } else {
-        const memItem = inMemoryDb.menu_items.find((m) => m.id === rawItemId || (m as any).item_code === rawItemId);
+        const memItem = inMemoryDb.menu_items.find(
+          (m) =>
+            (m.id === rawItemId || (m as any).item_code === rawItemId) &&
+            (m.restaurant_id || DEFAULT_RESTAURANT_ID) === restaurantId
+        );
         if (memItem) {
           resolvedMenuItemUuid = memItem.id;
           itemName = memItem.name;
@@ -1274,20 +1327,25 @@ export async function getOrders(
   return results;
 }
 
-export async function getOrderById(orderIdentifier: string, restaurantId: string = DEFAULT_RESTAURANT_ID): Promise<Order | null> {
+export async function getOrderById(orderIdentifier: string, restaurantId?: string): Promise<Order | null> {
   const isPgConfigured = isPostgresConfigured();
   const isPgActive = isPostgresRunning();
 
   if (isPgActive || isPgConfigured || process.env.NODE_ENV === 'production') {
     try {
-      // Query by UUID id OR human-readable order_number
+      // Query by UUID id OR human-readable order_number, optionally scoped to restaurantId
+      const whereClause = restaurantId
+        ? `(o.id::text = $1 OR o.order_number = $1) AND o.restaurant_id = $2`
+        : `(o.id::text = $1 OR o.order_number = $1)`;
+      const params = restaurantId ? [orderIdentifier, restaurantId] : [orderIdentifier];
+
       const orderRes = await query(
         `SELECT o.*, c.name as cust_name, c.phone as cust_phone, c.email as cust_email, c.address as cust_address, c.landmark as cust_landmark, c.latitude as cust_latitude, c.longitude as cust_longitude
          FROM orders o
          LEFT JOIN customers c ON o.customer_id = c.id
-         WHERE (o.id::text = $1 OR o.order_number = $1) AND o.restaurant_id = $2
+         WHERE ${whereClause}
          LIMIT 1`,
-        [orderIdentifier, restaurantId]
+        params
       );
       if (orderRes.rows.length === 0) return null;
       const row = orderRes.rows[0];
@@ -1319,7 +1377,9 @@ export async function getOrderById(orderIdentifier: string, restaurantId: string
   }
 
   const row = inMemoryDb.orders.find(
-    (o) => (o.id === orderIdentifier || o.order_number === orderIdentifier) && o.restaurant_id === restaurantId
+    (o) =>
+      (o.id === orderIdentifier || o.order_number === orderIdentifier) &&
+      (!restaurantId || o.restaurant_id === restaurantId)
   );
   if (!row) return null;
 
@@ -1340,7 +1400,7 @@ export async function updateOrderCustomerLocation(
     locationCapturedAt?: string;
     locationSource?: CustomerLocationSource;
   },
-  restaurantId: string = DEFAULT_RESTAURANT_ID
+  restaurantId?: string
 ): Promise<Order | null> {
   const lat = Number(location.latitude);
   const lng = Number(location.longitude);
@@ -1361,6 +1421,12 @@ export async function updateOrderCustomerLocation(
 
   if (isPostgresRunning()) {
     try {
+      const whereClause = restaurantId
+        ? `(id::text = $7::text OR order_number = $7::text) AND restaurant_id = $8::uuid`
+        : `(id::text = $7::text OR order_number = $7::text)`;
+      const params: any[] = [lat, lng, accuracy, capturedAt, source, location.address || null, orderIdentifier];
+      if (restaurantId) params.push(restaurantId);
+
       const updateSql = `
         UPDATE orders
         SET
@@ -1378,10 +1444,10 @@ export async function updateOrderCustomerLocation(
             'address', COALESCE($6::text, customer_snapshot->>'address')
           ),
           updated_at = NOW()
-        WHERE (id::text = $7::text OR order_number = $7::text) AND restaurant_id = $8::uuid
-        RETURNING id, customer_id;
+        WHERE ${whereClause}
+        RETURNING id, customer_id, restaurant_id;
       `;
-      const res = await query(updateSql, [lat, lng, accuracy, capturedAt, source, location.address || null, orderIdentifier, restaurantId]);
+      const res = await query(updateSql, params);
       if (res.rows.length > 0) {
         const row = res.rows[0];
         if (row.customer_id) {
@@ -1390,7 +1456,7 @@ export async function updateOrderCustomerLocation(
             [lat, lng, location.address || null, row.customer_id]
           );
         }
-        return await getOrderById(row.id, restaurantId);
+        return await getOrderById(row.id, row.restaurant_id);
       }
     } catch (err) {
       console.error('[OrderService] Error in updateOrderCustomerLocation PG:', err);
@@ -1399,7 +1465,9 @@ export async function updateOrderCustomerLocation(
 
   // In-memory fallback
   const ord = inMemoryDb.orders.find(
-    (o) => (o.id === orderIdentifier || o.order_number === orderIdentifier) && o.restaurant_id === restaurantId
+    (o) =>
+      (o.id === orderIdentifier || o.order_number === orderIdentifier) &&
+      (!restaurantId || o.restaurant_id === restaurantId)
   );
   if (ord) {
     ord.customer_latitude = lat;
@@ -1426,7 +1494,7 @@ export async function updateOrderCustomerLocation(
         cust.updated_at = new Date().toISOString();
       }
     }
-    return await getOrderById(ord.id, restaurantId);
+    return await getOrderById(ord.id, ord.restaurant_id);
   }
 
   return null;

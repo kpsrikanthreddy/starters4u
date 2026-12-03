@@ -250,9 +250,14 @@ export function getActiveCategoryTabs(menu: MenuItem[], includeAll: boolean = tr
 
   // Multi-tenant check: Collect all categories present in this restaurant's menu
   const menuCategories = new Set<string>();
+  const rawDisplayLabelBySlug = new Map<string, string>();
   for (const item of menu) {
     if (item.category) {
-      menuCategories.add(normalizeCategorySlug(item.category));
+      const slug = normalizeCategorySlug(item.category);
+      menuCategories.add(slug);
+      if (!rawDisplayLabelBySlug.has(slug)) {
+        rawDisplayLabelBySlug.set(slug, item.category.trim());
+      }
     }
   }
 
@@ -278,10 +283,9 @@ export function getActiveCategoryTabs(menu: MenuItem[], includeAll: boolean = tr
     });
   }
 
-  // Add standard categories that actually exist in this restaurant's menu (or if menu is empty, fallback)
-  const hasSpecificMenuCategories = menuCategories.size > 0;
+  // Only include standard categories that actually exist in this restaurant's menu
   for (const slug of standardSlugs) {
-    if (!hasSpecificMenuCategories || menuCategories.has(slug)) {
+    if (menuCategories.has(slug)) {
       const count = countsBySlug.get(slug) || 0;
       tabs.push({
         id: slug,
@@ -292,13 +296,16 @@ export function getActiveCategoryTabs(menu: MenuItem[], includeAll: boolean = tr
     }
   }
 
-  // Add newly created or custom restaurant-specific categories
+  // Add newly created or custom restaurant-specific categories preserving restaurant's display name
   for (const slug of menuCategories) {
     if (!standardSlugs.includes(slug) && slug !== 'all') {
       const count = countsBySlug.get(slug) || 0;
+      const rawLabel = rawDisplayLabelBySlug.get(slug);
+      const displayName =
+        rawLabel && !rawLabel.includes('_') ? rawLabel : getCategoryDisplayName(slug);
       tabs.push({
         id: slug,
-        name: getCategoryDisplayName(slug),
+        name: displayName,
         icon: getCategoryIcon(slug),
         count,
       });

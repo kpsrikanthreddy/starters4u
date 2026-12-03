@@ -41,7 +41,7 @@ export const RazorpayCheckoutModal: React.FC<RazorpayCheckoutModalProps> = ({
   onOrderCompleted,
 }) => {
   const { grandTotal, customerDetails, createOrder, orderType, qrSession } = useStore();
-  const { restaurantId, restaurantSlug, restaurantName, isCashEnabled } = useRestaurant();
+  const { restaurant, restaurantId, restaurantSlug, restaurantName, isCashEnabled } = useRestaurant();
   const [serverCodEligible, setServerCodEligible] = useState<boolean | null>(null);
 
   // Strict Multi-tenant COD Restrictions:
@@ -430,17 +430,17 @@ export const RazorpayCheckoutModal: React.FC<RazorpayCheckoutModalProps> = ({
         order_id: razorpayOrderId,
         amount: orderData.amount, // Authoritative paise from backend
         currency: orderData.currency || 'INR',
-        name: restaurantName || 'MOZZ Chinese & Pizzateria',
+        name: restaurantName || 'Restaurant',
         description: `${activeOrder.orderType === 'dine_in' ? 'Dine-In' : activeOrder.orderType === 'takeaway' ? 'Takeaway' : activeOrder.orderType === 'counter' ? 'Counter' : 'Delivery'} Order #${activeOrder.orderNumber || ''}`,
         image: '/favicon.svg',
         prefill: {
-          name: customerDetails.name || 'MOZZ Customer',
+          name: customerDetails.name || 'Customer',
           contact: customerDetails.phone || '',
-          email: 'customer@mozzpizzateria.com',
+          email: customerDetails.email || restaurant?.email || 'customer@starters4u.in',
         },
         notes: {
           address: customerDetails.address || (activeOrder.orderType === 'dine_in' ? 'Dine-In' : 'Takeaway/Pickup'),
-          restaurant: restaurantName || 'MOZZ Chinese & Pizzateria',
+          restaurant: restaurantName || 'Restaurant',
           order_id: activeOrder.id,
           order_number: activeOrder.orderNumber,
         },

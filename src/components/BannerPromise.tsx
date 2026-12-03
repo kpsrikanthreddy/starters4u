@@ -4,7 +4,7 @@ import { FoodCategory } from '../types';
 import { useRestaurant } from '../context/RestaurantContext';
 
 interface BannerPromiseProps {
-  onSelectCategory: (cat: FoodCategory) => void;
+  onSelectCategory: (cat: FoodCategory | 'all' | string) => void;
   onOpenShapeGuide: () => void;
 }
 
@@ -48,7 +48,7 @@ export const BannerPromise: React.FC<BannerPromiseProps> = ({
 
               <div className="flex flex-wrap items-center gap-3">
                 <button
-                  onClick={() => onSelectCategory('chinese_starters')}
+                  onClick={() => onSelectCategory('all')}
                   className="px-6 py-3.5 rounded-xl bg-gradient-to-r from-rose-600 to-indigo-600 hover:from-rose-500 hover:to-indigo-500 text-white font-bold text-sm shadow-md shadow-rose-950/30 flex items-center gap-2 transition duration-200 cursor-pointer"
                 >
                   <span>Explore Kitchen Menu</span>

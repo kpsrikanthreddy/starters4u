@@ -100,6 +100,7 @@ export interface PublicRestaurantProfile {
   name: string;
   slug: string;
   tagline?: string;
+  menuDescription?: string;
   logoUrl?: string;
   phone?: string;
   email?: string;
@@ -680,7 +681,8 @@ export async function resolveRestaurantBySlug(slug: string): Promise<PublicResta
     id: restaurantRow.id,
     name: restaurantRow.name,
     slug: restaurantRow.slug,
-    tagline: restaurantRow.tagline,
+    tagline: restaurantRow.tagline || undefined,
+    menuDescription: restaurantRow.tagline || undefined,
     logoUrl: restaurantRow.logo_url,
     phone: restaurantRow.phone,
     email: restaurantRow.email,
@@ -706,22 +708,58 @@ export async function resolveRestaurantBySlug(slug: string): Promise<PublicResta
  * Resolves restaurant by UUID
  */
 export async function resolveRestaurantById(restaurantId: string): Promise<PublicRestaurantProfile | null> {
-  let slug = FLAGSHIP_MOZZ_SLUG;
+  if (!restaurantId) return null;
+  let slug: string | null = null;
   if (isPostgresRunning()) {
     try {
-      const res = await query(`SELECT slug FROM restaurants WHERE id = $1 LIMIT 1`, [restaurantId]);
-      if (res.rows.length > 0) {
-        slug = res.rows[0].slug;
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(restaurantId);
+      if (isUuid) {
+        const res = await query(`SELECT slug FROM restaurants WHERE id = $1 LIMIT 1`, [restaurantId]);
+        if (res.rows.length > 0) {
+          slug = res.rows[0].slug;
+        }
       }
     } catch (err: any) {
       console.error('[TenantService] Error looking up slug by ID in PG:', err.message);
     }
-  } else {
+  }
+  if (!slug) {
     const r = inMemoryDb.restaurants.find((rest) => rest.id === restaurantId);
     if (r) slug = r.slug;
   }
 
+  if (!slug) return null;
   return resolveRestaurantBySlug(slug);
+}
+
+/**
+ * Validates that a given branch/outlet ID belongs to the specified restaurant
+ */
+export async function validateBranchBelongsToRestaurant(
+  restaurantId: string,
+  branchId: string
+): Promise<boolean> {
+  if (!restaurantId || !branchId) return false;
+  if (isPostgresRunning()) {
+    try {
+      const isBranchUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(branchId);
+      const isRestUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(restaurantId);
+      if (isBranchUuid && isRestUuid) {
+        const res = await query(
+          `SELECT id FROM restaurant_branches WHERE id = $1 AND restaurant_id = $2 LIMIT 1`,
+          [branchId, restaurantId]
+        );
+        return res.rows.length > 0;
+      }
+      return false;
+    } catch (err: any) {
+      console.error('[TenantService] Error validating branch ownership in PG:', err.message);
+    }
+  }
+
+  return inMemoryDb.restaurant_branches.some(
+    (b) => b.id === branchId && b.restaurant_id === restaurantId
+  );
 }
 
 /**

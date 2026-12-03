@@ -23,9 +23,16 @@ export const normalizeCategoryParam = (rawCategory: string | null | undefined): 
 };
 
 export const MenuPage: React.FC<MenuPageProps> = ({ routeConfig, currentPath }) => {
-  const { menu, qrSession } = useStore();
-  const { restaurantSlug } = useRestaurant();
-  const effectiveSlug = (restaurantSlug || 'mozz').toLowerCase();
+  const { menu, qrSession, isLoadingMenu } = useStore();
+  const {
+    restaurantSlug,
+    restaurantName,
+    tagline,
+    menuDescription,
+    isFlagship,
+    isLoadingRestaurant,
+  } = useRestaurant();
+  const effectiveSlug = (restaurantSlug || (isFlagship ? 'mozz' : '')).toLowerCase();
 
   const getInitialCategory = (): string => {
     if (typeof window === 'undefined') return 'all';
@@ -50,21 +57,18 @@ export const MenuPage: React.FC<MenuPageProps> = ({ routeConfig, currentPath }) 
   const [dietaryFilter, setDietaryFilter] = useState<DietaryType | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState<string>(getInitialSearch);
 
-  // Sync category and search query state when currentPath prop changes
+  // Sync category and search query state when currentPath or restaurant changes
   React.useEffect(() => {
     const query = currentPath && currentPath.includes('?')
       ? currentPath.split('?')[1]
       : (typeof window !== 'undefined' ? window.location.search : '');
     const params = new URLSearchParams(query);
     const cat = params.get('category');
-    if (cat) {
-      setSelectedCategory(normalizeCategoryParam(cat));
-    }
-    const q = params.get('q') || params.get('search');
-    if (q !== null && q !== undefined) {
-      setSearchQuery(q);
-    }
-  }, [currentPath]);
+    setSelectedCategory(cat ? normalizeCategoryParam(cat) : 'all');
+    const q = params.get('q') || params.get('search') || '';
+    setSearchQuery(q);
+    setDietaryFilter('all');
+  }, [currentPath, effectiveSlug]);
 
   // Support browser Back/Forward navigation (popstate)
   React.useEffect(() => {
@@ -216,10 +220,14 @@ export const MenuPage: React.FC<MenuPageProps> = ({ routeConfig, currentPath }) 
             <span>Complete Food Menu</span>
           </div>
           <h1 className="text-3xl sm:text-4xl font-bold text-stone-900 font-display">
-            {routeConfig.h1}
+            {isFlagship ? routeConfig.h1 : `${restaurantName} Menu`}
           </h1>
           <p className="text-stone-600 text-sm sm:text-base mt-2 max-w-3xl leading-relaxed">
-            Browse our full selection of Korean-style pocket pizzas, Indo-Chinese starters, wok-tossed fried rice, noodles, and Himalayan momos prepared fresh in Gachibowli, Hyderabad. All items are available for direct online ordering and takeaway.
+            {isFlagship
+              ? 'Browse our full selection of Korean-style pocket pizzas, Indo-Chinese starters, wok-tossed fried rice, noodles, and Himalayan momos prepared fresh in Gachibowli, Hyderabad. All items are available for direct online ordering and takeaway.'
+              : menuDescription ||
+                tagline ||
+                'Browse our full selection of freshly prepared dishes available for direct online ordering.'}
           </p>
 
           {/* Search & Dietary Bar */}
@@ -229,7 +237,11 @@ export const MenuPage: React.FC<MenuPageProps> = ({ routeConfig, currentPath }) 
               <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder="Search dishes, ingredients (e.g., paneer, chicken)..."
+                placeholder={
+                  isFlagship
+                    ? 'Search dishes, ingredients (e.g., paneer, chicken)...'
+                    : `Search ${restaurantName} menu...`
+                }
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full pl-9 pr-4 py-2 text-sm bg-stone-100 border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500 focus:bg-white transition"
@@ -382,11 +394,22 @@ export const MenuPage: React.FC<MenuPageProps> = ({ routeConfig, currentPath }) 
           )}
         </div>
 
-        {filteredItems.length === 0 ? (
+        {isLoadingRestaurant || isLoadingMenu ? (
+          <div className="bg-white rounded-2xl p-12 text-center border border-stone-200">
+            <Utensils className="w-8 h-8 text-stone-400 mx-auto mb-3 animate-pulse" />
+            <p className="text-stone-700 font-medium">Loading menu items...</p>
+          </div>
+        ) : filteredItems.length === 0 ? (
           <div className="bg-white rounded-2xl p-12 text-center border border-stone-200">
             <Utensils className="w-8 h-8 text-stone-400 mx-auto mb-3" />
-            <p className="text-stone-700 font-medium">No menu items match your criteria.</p>
-            <p className="text-stone-500 text-xs mt-1">Try clearing your search query or filters.</p>
+            <p className="text-stone-700 font-medium">
+              {menu.length === 0
+                ? `No menu items are currently available for ${restaurantName}.`
+                : 'No menu items match your criteria.'}
+            </p>
+            {menu.length > 0 && (
+              <p className="text-stone-500 text-xs mt-1">Try clearing your search query or filters.</p>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
@@ -397,32 +420,34 @@ export const MenuPage: React.FC<MenuPageProps> = ({ routeConfig, currentPath }) 
         )}
       </main>
 
-      {/* Crawlable Landing Pages Directory */}
-      <section className="bg-white border-t border-stone-200 py-10 px-4 sm:px-6">
-        <div className="max-w-7xl mx-auto">
-          <h2 className="text-lg font-bold text-stone-900 font-display mb-4">
-            Specialized Menu Guides & In-Depth Information
-          </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-            {[
-              { title: 'Chinese Starters in Gachibowli', path: '/chinese-starters-gachibowli' },
-              { title: 'Vegetarian Starters (Paneer, Mushroom)', path: '/veg-starters-gachibowli' },
-              { title: 'Non-Veg Starters (Chicken Specials)', path: '/non-veg-starters-gachibowli' },
-              { title: 'Korean Pocket Pizzas in Gachibowli', path: '/pizza-gachibowli' },
-              { title: 'Korean Pocket Pizza R, C, S Guide', path: '/korean-pocket-pizza-hyderabad' },
-              { title: 'Steamed & Fried Momos in Gachibowli', path: '/momos-gachibowli' },
-            ].map((link) => (
-              <a
-                key={link.path}
-                href={link.path}
-                className="p-3 rounded-xl border border-stone-200 hover:border-primary-400 hover:bg-primary-50/30 text-stone-800 hover:text-primary-700 text-xs sm:text-sm font-semibold transition"
-              >
-                {link.title} →
-              </a>
-            ))}
+      {/* Crawlable Landing Pages Directory (MOZZ flagship only) */}
+      {isFlagship && (
+        <section className="bg-white border-t border-stone-200 py-10 px-4 sm:px-6">
+          <div className="max-w-7xl mx-auto">
+            <h2 className="text-lg font-bold text-stone-900 font-display mb-4">
+              Specialized Menu Guides & In-Depth Information
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+              {[
+                { title: 'Chinese Starters in Gachibowli', path: '/chinese-starters-gachibowli' },
+                { title: 'Vegetarian Starters (Paneer, Mushroom)', path: '/veg-starters-gachibowli' },
+                { title: 'Non-Veg Starters (Chicken Specials)', path: '/non-veg-starters-gachibowli' },
+                { title: 'Korean Pocket Pizzas in Gachibowli', path: '/pizza-gachibowli' },
+                { title: 'Korean Pocket Pizza R, C, S Guide', path: '/korean-pocket-pizza-hyderabad' },
+                { title: 'Steamed & Fried Momos in Gachibowli', path: '/momos-gachibowli' },
+              ].map((link) => (
+                <a
+                  key={link.path}
+                  href={link.path}
+                  className="p-3 rounded-xl border border-stone-200 hover:border-primary-400 hover:bg-primary-50/30 text-stone-800 hover:text-primary-700 text-xs sm:text-sm font-semibold transition"
+                >
+                  {link.title} →
+                </a>
+              ))}
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* FAQs */}
       <SeoFaqSection faqs={routeConfig.faqs} />

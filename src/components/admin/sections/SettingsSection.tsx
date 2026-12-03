@@ -937,13 +937,13 @@ export const SettingsSection: React.FC = () => {
 
             <div>
               <label className="text-[10px] uppercase font-bold text-slate-400 block mb-1">
-                Tagline / Brand Subtitle
+                Menu Description / Tagline
               </label>
               <input
                 type="text"
                 value={profile.tagline || ''}
                 onChange={(e) => setProfile({ ...profile, tagline: e.target.value })}
-                placeholder="Authentic Pizzas & Sizzling Starters"
+                placeholder="e.g. BIRYANI's-PULAO's-CURRIE's-ROTI's"
                 className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 font-medium text-slate-900 focus:ring-2 focus:ring-rose-500"
               />
             </div>
