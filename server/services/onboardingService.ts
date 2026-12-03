@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { query, inMemoryDb, isPostgresRunning, getClient } from '../db.js';
-import { hashPassword, isSuperAdminEmail } from './authService.js';
+import { hashPassword, isSuperAdminEmail, normalizeUsername } from './authService.js';
 import {
   getRestaurantSettings,
   getRestaurantPaymentSettings,
@@ -20,6 +20,9 @@ export interface ProvisionRestaurantInput {
   address: string;
   slug?: string;
   email?: string;
+  adminUsername?: string;
+  adminPassword?: string;
+  adminEmail?: string;
   tagline?: string;
   menuDescription?: string;
   latitude?: number;
@@ -73,9 +76,12 @@ export interface PlatformRestaurantDetail {
   adminUser?: {
     id: string;
     name: string;
+    username?: string | null;
     email: string;
     phone?: string;
     role: string;
+    branchId?: string | null;
+    isActive?: boolean;
     invitationStatus?: string;
   };
   settings: any;
@@ -308,10 +314,61 @@ export async function provisionNewRestaurant(input: ProvisionRestaurantInput): P
   } else {
     slug = await generateUniqueSlug(name);
   }
-  const email = (input.email || `${slug}.admin@starters4u.in`).trim().toLowerCase();
-  if (isSuperAdminEmail(email)) {
+  const rawAdminUsername = (input.adminUsername || '').trim();
+  let adminUsername = '';
+  if (rawAdminUsername) {
+    try {
+      adminUsername = normalizeUsername(rawAdminUsername);
+    } catch (uErr: any) {
+      return { success: false, error: uErr.message || 'Invalid administrator username.' };
+    }
+  } else {
+    const baseUser = `${slug.replace(/-/g, '_')}_admin`.replace(/[^a-z0-9._-]/g, '').slice(0, 48);
+    adminUsername = baseUser.length >= 3 ? baseUser : `admin_${slug.slice(0, 20)}`;
+  }
+
+  const checkUsernameExists = async (candidate: string): Promise<boolean> => {
+    if (isPostgresRunning()) {
+      try {
+        const res = await query(`SELECT id FROM restaurant_users WHERE LOWER(username) = $1 LIMIT 1`, [candidate]);
+        return res.rows.length > 0;
+      } catch (err: any) {
+        if (err?.code === '42703') return false;
+        throw err;
+      }
+    }
+    return inMemoryDb.restaurant_users.some(
+      (u) => String(u.username || '').trim().toLowerCase() === candidate
+    );
+  };
+
+  if (rawAdminUsername) {
+    if (await checkUsernameExists(adminUsername)) {
+      return { success: false, error: `Administrator username "${adminUsername}" is already taken. Please choose another.` };
+    }
+  } else {
+    let candidate = adminUsername;
+    let suffix = 2;
+    while (await checkUsernameExists(candidate)) {
+      candidate = `${adminUsername.slice(0, 44)}_${suffix}`;
+      suffix++;
+    }
+    adminUsername = candidate;
+  }
+
+  const email = (input.adminEmail || input.email || `${adminUsername}@starters4u.in`).trim().toLowerCase();
+  const restaurantEmail = (input.email || email).trim().toLowerCase();
+  if (isSuperAdminEmail(email) || isSuperAdminEmail(restaurantEmail)) {
     return { success: false, error: 'That email address is reserved for the Platform Super Admin.' };
   }
+
+  const providedPassword = (input.adminPassword || '').trim();
+  if (input.adminPassword !== undefined && providedPassword.length > 0 && providedPassword.length < 6) {
+    return { success: false, error: 'Initial administrator password must be at least 6 characters.' };
+  }
+  const effectiveInitialPassword = providedPassword || '8888';
+  const invitationStatus = providedPassword ? 'active' : 'pending_setup';
+
   const lat = input.latitude ?? 17.442509;
   const lng = input.longitude ?? 78.353966;
   const plan = input.subscriptionPlan || 'growth';
@@ -331,8 +388,8 @@ export async function provisionNewRestaurant(input: ProvisionRestaurantInput): P
 
   const tagline = (input.menuDescription ?? input.tagline ?? '').trim() || null;
 
-  // Compute secure initial password hash (default PIN '8888')
-  const defaultPinHash = await hashPassword('8888', 12);
+  // Compute secure bcrypt hash for initial administrator password (never stored in plaintext)
+  const defaultPinHash = await hashPassword(effectiveInitialPassword, 12);
 
   // 2. PostgreSQL Transaction Execution
   if (isPostgresRunning()) {
@@ -351,7 +408,7 @@ export async function provisionNewRestaurant(input: ProvisionRestaurantInput): P
         ) VALUES (
           $1, $2, $3, $4, $5, $6, $7, 'active', 'INR', 5.0, NOW(), NOW()
         )`,
-        [restaurantId, name, slug, phone, email, ownerName, tagline]
+        [restaurantId, name, slug, phone, restaurantEmail, ownerName, tagline]
       );
 
       // B. Create Main Branch
@@ -377,7 +434,7 @@ export async function provisionNewRestaurant(input: ProvisionRestaurantInput): P
           branchId,
           name,
           phone,
-          email,
+          restaurantEmail,
           address,
           lat,
           lng,
@@ -425,11 +482,11 @@ export async function provisionNewRestaurant(input: ProvisionRestaurantInput): P
       // F. Create Restaurant Admin User
       await client.query(
         `INSERT INTO restaurant_users (
-          id, restaurant_id, branch_id, name, email, phone, role, pin_hash, is_active, invitation_status, created_at, updated_at
+          id, restaurant_id, branch_id, name, username, email, phone, role, pin_hash, is_active, invitation_status, created_at, updated_at
         ) VALUES (
-          $1, $2, $3, $4, $5, $6, 'RESTAURANT_ADMIN', $7, TRUE, 'pending_setup', NOW(), NOW()
+          $1, $2, $3, $4, $5, $6, $7, 'RESTAURANT_ADMIN', $8, TRUE, $9, NOW(), NOW()
         )`,
-        [userId, restaurantId, branchId, ownerName, email, phone, defaultPinHash]
+        [userId, restaurantId, branchId, ownerName, adminUsername, email, phone, defaultPinHash, invitationStatus]
       );
 
       // G. Create Onboarding Checklist
@@ -475,7 +532,7 @@ export async function provisionNewRestaurant(input: ProvisionRestaurantInput): P
         name,
         slug,
         phone,
-        email,
+        email: restaurantEmail,
         owner_name: ownerName,
         tagline: tagline || undefined,
         status: 'active',
@@ -507,7 +564,7 @@ export async function provisionNewRestaurant(input: ProvisionRestaurantInput): P
         default_branch_id: branchId,
         display_name: name,
         phone,
-        email,
+        email: restaurantEmail,
         address,
         latitude: lat,
         longitude: lng,
@@ -559,12 +616,13 @@ export async function provisionNewRestaurant(input: ProvisionRestaurantInput): P
         restaurant_id: restaurantId,
         branch_id: branchId,
         name: ownerName,
+        username: adminUsername,
         email,
         phone,
         role: 'RESTAURANT_ADMIN',
         pin_hash: defaultPinHash,
         is_active: true,
-        invitation_status: 'pending_setup',
+        invitation_status: invitationStatus,
         created_at: nowIso,
         updated_at: nowIso,
       });
@@ -619,10 +677,12 @@ export async function provisionNewRestaurant(input: ProvisionRestaurantInput): P
         staff: {
           sourceId: String(userId),
           email,
+          username: adminUsername,
           name: ownerName,
           phone,
           role: 'RESTAURANT_ADMIN',
           active: true,
+          ...(providedPassword ? { password: providedPassword } : {}),
         },
       });
     } catch (syncErr: any) {
@@ -766,9 +826,9 @@ export async function getPlatformRestaurantDetail(restaurantId: string): Promise
       branchRows = branchesRes.rows;
 
       const userRes = await query(
-        `SELECT id, name, email, phone, role, invitation_status FROM restaurant_users 
-         WHERE restaurant_id = $1 AND LOWER(role) IN ('restaurant_admin', 'restaurant_owner', 'admin') 
-         ORDER BY created_at ASC LIMIT 1`,
+        `SELECT id, name, username, email, phone, role, branch_id, is_active, invitation_status FROM restaurant_users 
+         WHERE restaurant_id = $1 AND LOWER(role) IN ('restaurant_admin', 'restaurant_owner', 'admin', 'owner') 
+         ORDER BY is_active DESC, created_at ASC LIMIT 1`,
         [restaurantId]
       );
       userRow = userRes.rows[0] || null;
@@ -797,7 +857,18 @@ export async function getPlatformRestaurantDetail(restaurantId: string): Promise
     restRow = inMemoryDb.restaurants.find((r) => r.id === restaurantId);
     if (!restRow) return null;
     branchRows = inMemoryDb.restaurant_branches.filter((b) => b.restaurant_id === restaurantId);
-    userRow = inMemoryDb.restaurant_users.find((u) => u.restaurant_id === restaurantId && ['RESTAURANT_ADMIN', 'RESTAURANT_OWNER', 'admin'].includes(u.role));
+    userRow =
+      inMemoryDb.restaurant_users.find(
+        (u) =>
+          u.restaurant_id === restaurantId &&
+          ['RESTAURANT_ADMIN', 'RESTAURANT_OWNER', 'admin', 'owner'].includes(u.role) &&
+          u.is_active !== false
+      ) ||
+      inMemoryDb.restaurant_users.find(
+        (u) =>
+          u.restaurant_id === restaurantId &&
+          ['RESTAURANT_ADMIN', 'RESTAURANT_OWNER', 'admin', 'owner'].includes(u.role)
+      );
     subRow = inMemoryDb.subscriptions.find((s) => s.restaurant_id === restaurantId);
     onboardRow = (inMemoryDb.restaurant_onboarding || []).find((o) => o.restaurant_id === restaurantId);
     categoryCount = inMemoryDb.menu_categories.filter((c) => c.restaurant_id === restaurantId).length;
@@ -853,9 +924,12 @@ export async function getPlatformRestaurantDetail(restaurantId: string): Promise
       ? {
           id: userRow.id,
           name: userRow.name,
+          username: userRow.username || null,
           email: userRow.email,
           phone: userRow.phone,
           role: userRow.role,
+          branchId: userRow.branch_id || null,
+          isActive: userRow.is_active !== false,
           invitationStatus: userRow.invitation_status || 'active',
         }
       : undefined,

@@ -1,6 +1,28 @@
 import crypto from 'crypto';
 import { query, inMemoryDb, isPostgresRunning } from '../db.js';
-import { hashPassword, isSuperAdminEmail } from './authService.js';
+import { hashPassword, isSuperAdminEmail, normalizeUsername } from './authService.js';
+
+async function isUsernameTaken(username: string, excludeUserId?: string): Promise<boolean> {
+  const normalized = username.trim().toLowerCase();
+  if (!normalized) return false;
+  if (isPostgresRunning()) {
+    try {
+      const res = await query(
+        `SELECT id FROM restaurant_users WHERE LOWER(username) = $1 AND ($2::uuid IS NULL OR id != $2::uuid) LIMIT 1`,
+        [normalized, excludeUserId || null]
+      );
+      return res.rows.length > 0;
+    } catch (err: any) {
+      if (err?.code === '42703') return false;
+      throw err;
+    }
+  }
+  return inMemoryDb.restaurant_users.some(
+    (u) =>
+      String(u.username || '').trim().toLowerCase() === normalized &&
+      (!excludeUserId || String(u.id) !== String(excludeUserId))
+  );
+}
 
 export interface AdminAnalytics {
   totalRevenue: number;
@@ -313,7 +335,7 @@ export async function getTenantUsers(restaurantId: string) {
   if (isPostgresRunning()) {
     try {
       const res = await query(
-        `SELECT u.id, u.restaurant_id, u.branch_id, u.name, u.email, u.phone, u.role, u.is_active, u.created_at, b.name as branch_name
+        `SELECT u.id, u.restaurant_id, u.branch_id, u.name, u.username, u.email, u.phone, u.role, u.is_active, u.created_at, b.name as branch_name
          FROM restaurant_users u
          LEFT JOIN restaurant_branches b ON u.branch_id = b.id
          WHERE u.restaurant_id = $1
@@ -328,24 +350,31 @@ export async function getTenantUsers(restaurantId: string) {
 
   return inMemoryDb.restaurant_users
     .filter((u) => u.restaurant_id === restaurantId)
-    .map((u) => ({
-      id: u.id,
-      restaurant_id: u.restaurant_id,
-      branch_id: u.branch_id,
-      name: u.name,
-      email: u.email,
-      phone: u.phone,
-      role: u.role,
-      is_active: u.is_active,
-      created_at: u.created_at,
-    }));
+    .map((u) => {
+      const branch = u.branch_id
+        ? inMemoryDb.restaurant_branches.find((b) => String(b.id) === String(u.branch_id))
+        : null;
+      return {
+        id: u.id,
+        restaurant_id: u.restaurant_id,
+        branch_id: u.branch_id,
+        branch_name: branch?.name || null,
+        name: u.name,
+        username: u.username || null,
+        email: u.email,
+        phone: u.phone,
+        role: u.role,
+        is_active: u.is_active,
+        created_at: u.created_at,
+      };
+    });
 }
 
 export async function getTenantUserById(restaurantId: string, userId: string) {
   if (isPostgresRunning()) {
     try {
       const res = await query(
-        `SELECT u.id, u.restaurant_id, u.branch_id, u.name, u.email, u.phone, u.role, u.is_active, u.created_at, u.updated_at, b.name as branch_name
+        `SELECT u.id, u.restaurant_id, u.branch_id, u.name, u.username, u.email, u.phone, u.role, u.is_active, u.created_at, u.updated_at, b.name as branch_name
          FROM restaurant_users u
          LEFT JOIN restaurant_branches b ON u.branch_id = b.id
          WHERE u.id = $1 AND u.restaurant_id = $2
@@ -362,11 +391,16 @@ export async function getTenantUserById(restaurantId: string, userId: string) {
     (item) => String(item.id) === String(userId) && item.restaurant_id === restaurantId
   );
   if (!u) return null;
+  const branch = u.branch_id
+    ? inMemoryDb.restaurant_branches.find((b) => String(b.id) === String(u.branch_id))
+    : null;
   return {
     id: u.id,
     restaurant_id: u.restaurant_id,
     branch_id: u.branch_id,
+    branch_name: branch?.name || null,
     name: u.name,
+    username: u.username || null,
     email: u.email,
     phone: u.phone,
     role: u.role,
@@ -383,7 +417,7 @@ export async function getTenantUserByEmail(restaurantId: string, email: string) 
   if (isPostgresRunning()) {
     try {
       const res = await query(
-        `SELECT u.id, u.restaurant_id, u.branch_id, u.name, u.email, u.phone, u.role, u.is_active, u.created_at, u.updated_at
+        `SELECT u.id, u.restaurant_id, u.branch_id, u.name, u.username, u.email, u.phone, u.role, u.is_active, u.created_at, u.updated_at
          FROM restaurant_users u
          WHERE u.restaurant_id = $1 AND LOWER(u.email) = $2
          LIMIT 1`,
@@ -404,6 +438,7 @@ export async function getTenantUserByEmail(restaurantId: string, email: string) 
     restaurant_id: u.restaurant_id,
     branch_id: u.branch_id,
     name: u.name,
+    username: u.username || null,
     email: u.email,
     phone: u.phone,
     role: u.role,
@@ -415,7 +450,17 @@ export async function getTenantUserByEmail(restaurantId: string, email: string) 
 
 export async function createTenantUser(
   restaurantId: string,
-  data: { id?: string; name: string; email: string; phone?: string; role: string; pin: string; branchId?: string; isActive?: boolean }
+  data: {
+    id?: string;
+    name: string;
+    username?: string;
+    email: string;
+    phone?: string;
+    role: string;
+    pin: string;
+    branchId?: string;
+    isActive?: boolean;
+  }
 ) {
   const hashed = await hashPassword(data.pin, 12);
   const id = data.id || crypto.randomUUID();
@@ -425,18 +470,28 @@ export async function createTenantUser(
     throw new Error('The canonical Platform Super Admin email is reserved and cannot be assigned to another user.');
   }
 
+  const normalizedUsername =
+    data.username !== undefined && String(data.username).trim()
+      ? normalizeUsername(data.username)
+      : null;
+
+  if (normalizedUsername && (await isUsernameTaken(normalizedUsername))) {
+    throw new Error(`Username "${normalizedUsername}" is already in use by another account.`);
+  }
+
   if (isPostgresRunning()) {
     try {
       const sql = `
-        INSERT INTO restaurant_users (id, restaurant_id, branch_id, name, email, phone, role, pin_hash, is_active, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW())
-        RETURNING id, restaurant_id, branch_id, name, email, phone, role, is_active, created_at;
+        INSERT INTO restaurant_users (id, restaurant_id, branch_id, name, username, email, phone, role, pin_hash, is_active, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())
+        RETURNING id, restaurant_id, branch_id, name, username, email, phone, role, is_active, created_at;
       `;
       const res = await query(sql, [
         id,
         restaurantId,
         data.branchId || null,
         data.name.trim(),
+        normalizedUsername,
         normalizedEmail,
         data.phone || null,
         data.role,
@@ -450,11 +505,19 @@ export async function createTenantUser(
     }
   }
 
+  const dupEmail = inMemoryDb.restaurant_users.find(
+    (u) => u.restaurant_id === restaurantId && String(u.email || '').trim().toLowerCase() === normalizedEmail
+  );
+  if (dupEmail) {
+    throw new Error(`A user with email "${normalizedEmail}" already exists for this restaurant.`);
+  }
+
   const newUser = {
     id,
     restaurant_id: restaurantId,
     branch_id: data.branchId || null,
     name: data.name.trim(),
+    username: normalizedUsername,
     email: normalizedEmail,
     phone: data.phone || null,
     role: data.role,
@@ -464,11 +527,16 @@ export async function createTenantUser(
     updated_at: new Date().toISOString(),
   };
   inMemoryDb.restaurant_users.push(newUser);
+  const branch = newUser.branch_id
+    ? inMemoryDb.restaurant_branches.find((b) => String(b.id) === String(newUser.branch_id))
+    : null;
   return {
     id: newUser.id,
     restaurant_id: newUser.restaurant_id,
     branch_id: newUser.branch_id,
+    branch_name: branch?.name || null,
     name: newUser.name,
+    username: newUser.username,
     email: newUser.email,
     phone: newUser.phone,
     role: newUser.role,
@@ -482,13 +550,15 @@ export async function updateTenantUser(
   userId: string,
   updates: {
     name?: string;
+    username?: string | null;
     email?: string;
     phone?: string;
     role?: string;
     pin?: string;
     password?: string;
-    branchId?: string;
-    branch_id?: string;
+    branchId?: string | null;
+    branch_id?: string | null;
+    newRestaurantId?: string;
     isActive?: boolean;
     is_active?: boolean;
     active?: boolean;
@@ -520,15 +590,36 @@ export async function updateTenantUser(
     throw new Error('The canonical Platform Super Admin email is reserved and cannot be assigned to another user.');
   }
 
+  let normalizedUsername: string | null | undefined = undefined;
+  if (updates.username !== undefined) {
+    const trimmed = String(updates.username || '').trim();
+    if (!trimmed) {
+      normalizedUsername = null;
+    } else {
+      normalizedUsername = normalizeUsername(trimmed);
+      if (await isUsernameTaken(normalizedUsername, userId)) {
+        throw new Error(`Username "${normalizedUsername}" is already in use by another account.`);
+      }
+    }
+  }
+
   if (isPostgresRunning()) {
     try {
       const fields: string[] = [];
       const values: any[] = [];
       let idx = 1;
 
+      if (updates.newRestaurantId !== undefined && updates.newRestaurantId.trim()) {
+        fields.push(`restaurant_id = $${idx++}`);
+        values.push(updates.newRestaurantId.trim());
+      }
       if (updates.name !== undefined) {
         fields.push(`name = $${idx++}`);
         values.push(updates.name.trim());
+      }
+      if (normalizedUsername !== undefined) {
+        fields.push(`username = $${idx++}`);
+        values.push(normalizedUsername);
       }
       if (updates.email !== undefined) {
         fields.push(`email = $${idx++}`);
@@ -562,7 +653,7 @@ export async function updateTenantUser(
       values.push(userId);
       values.push(restaurantId);
 
-      const sql = `UPDATE restaurant_users SET ${fields.join(', ')} WHERE id = $${idx++} AND restaurant_id = $${idx} RETURNING id, restaurant_id, branch_id, name, email, phone, role, is_active, created_at, updated_at`;
+      const sql = `UPDATE restaurant_users SET ${fields.join(', ')} WHERE id = $${idx++} AND restaurant_id = $${idx} RETURNING id, restaurant_id, branch_id, name, username, email, phone, role, is_active, created_at, updated_at`;
       const res = await query(sql, values);
       return res.rows[0] || null;
     } catch (err: any) {
@@ -576,11 +667,13 @@ export async function updateTenantUser(
   );
   if (idx !== -1) {
     const curr = inMemoryDb.restaurant_users[idx];
-    const hashed = effectiveCredential ? await hashPassword(effectiveCredential, 10) : curr.pin_hash;
+    const hashed = effectiveCredential ? await hashPassword(effectiveCredential, 12) : curr.pin_hash;
     const now = new Date().toISOString();
     inMemoryDb.restaurant_users[idx] = {
       ...curr,
+      restaurant_id: updates.newRestaurantId?.trim() ? updates.newRestaurantId.trim() : curr.restaurant_id,
       name: updates.name !== undefined ? updates.name.trim() : curr.name,
+      username: normalizedUsername !== undefined ? normalizedUsername : curr.username || null,
       email: updates.email !== undefined ? updates.email.trim().toLowerCase() : curr.email,
       phone: updates.phone !== undefined ? updates.phone : curr.phone,
       role: updates.role !== undefined ? updates.role : curr.role,
@@ -590,11 +683,16 @@ export async function updateTenantUser(
       updated_at: now,
     };
     const updated = inMemoryDb.restaurant_users[idx];
+    const branch = updated.branch_id
+      ? inMemoryDb.restaurant_branches.find((b) => String(b.id) === String(updated.branch_id))
+      : null;
     return {
       id: updated.id,
       restaurant_id: updated.restaurant_id,
       branch_id: updated.branch_id,
+      branch_name: branch?.name || null,
       name: updated.name,
+      username: updated.username || null,
       email: updated.email,
       phone: updated.phone,
       role: updated.role,

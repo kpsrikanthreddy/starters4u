@@ -304,9 +304,10 @@ function verifySmavSaleEvent(req: express.Request): boolean {
   // ==========================================================
   app.post('/api/admin/login', async (req, res) => {
     try {
-      const { email, password, pin, restaurantSlug } = req.body;
-      const pass = password || pin;
-      const result = await authService.authenticateAdminUser(email, pass, restaurantSlug);
+      const { identifier, username, email, password, pin, restaurantSlug } = req.body;
+      const loginIdentifier = String(identifier || username || email || '').trim();
+      const pass = String(password || pin || '').trim();
+      const result = await authService.authenticateAdminUser(loginIdentifier, pass, restaurantSlug);
 
       if (!result.success || !result.token) {
         return res.status(401).json({ error: result.message || 'Invalid credentials' });
@@ -393,11 +394,18 @@ function verifySmavSaleEvent(req: express.Request): boolean {
         }
       }
 
+      const authorizedBranches = await authService.getAuthorizedBranchesForUser(
+        restaurantInfo.id,
+        activeUser.role,
+        isPlatformAdminRole(activeUser.role) ? undefined : activeUser.branchId
+      );
+
       res.json({
         authenticated: true,
         user: activeUser,
         ...(freshToken ? { token: freshToken } : {}),
         restaurant: restaurantInfo,
+        authorizedBranches,
       });
     } catch (err: any) {
       console.error('[Admin Auth API] Error in /api/admin/me:', err);
@@ -1262,8 +1270,11 @@ function verifySmavSaleEvent(req: express.Request): boolean {
 
   app.get('/api/admin/branches', requireAuth, requireRestaurantTenant, async (req, res) => {
     try {
-      const restaurantId = req.tenant.restaurantId;
+      const restaurantId = req.tenant!.restaurantId;
       const branches = await adminService.getTenantBranches(restaurantId);
+      if (!req.tenant!.hasAllBranchAccess && req.tenant!.branchId) {
+        return res.json(branches.filter((b: any) => String(b.id) === String(req.tenant!.branchId)));
+      }
       res.json(branches);
     } catch (err: any) {
       res.status(500).json({ error: 'Failed to fetch branches', details: err.message });
@@ -1582,7 +1593,7 @@ function verifySmavSaleEvent(req: express.Request): boolean {
     }
   });
 
-  app.get('/api/admin/users', requireAuth, requireRestaurantTenant, requireRole(['SUPER_ADMIN', 'RESTAURANT_OWNER', 'BRANCH_MANAGER']), async (req, res) => {
+  app.get('/api/admin/users', requireAuth, requireRestaurantTenant, requireRole(['SUPER_ADMIN', 'RESTAURANT_OWNER', 'RESTAURANT_ADMIN', 'BRANCH_MANAGER']), async (req, res) => {
     try {
       const targetRestaurantId =
         isPlatformAdminRole(req.user?.role) && ((req.query.restaurantId as string) || (req.query.restaurant_id as string))
@@ -1595,23 +1606,39 @@ function verifySmavSaleEvent(req: express.Request): boolean {
     }
   });
 
-  app.post('/api/admin/users', requireAuth, requireRestaurantTenant, requireRole(['SUPER_ADMIN', 'RESTAURANT_OWNER']), async (req, res) => {
+  app.post('/api/admin/users', requireAuth, requireRestaurantTenant, requireRole(['SUPER_ADMIN', 'RESTAURANT_OWNER', 'RESTAURANT_ADMIN']), async (req, res) => {
     try {
       const targetRestaurantId =
         isPlatformAdminRole(req.user?.role) && (req.body?.restaurantId || req.body?.restaurant_id || req.query.restaurantId)
           ? String(req.body?.restaurantId || req.body?.restaurant_id || req.query.restaurantId)
           : req.tenant!.restaurantId;
 
-      const { name, email, phone, role, pin, password, branchId, branch_id, isActive, is_active } = req.body;
-      const effectivePin = String(pin || password || '').trim();
-      const effectiveBranchId = branchId ?? branch_id;
+      const { name, username, email, phone, role, pin, password, branchId, branch_id, outletId, outlet_id, isActive, is_active } = req.body;
+      const effectivePin = String(password || pin || '').trim();
+      const rawBranch = branchId ?? branch_id ?? outletId ?? outlet_id;
+      const effectiveBranchId = rawBranch ? String(rawBranch).trim() : undefined;
       const effectiveIsActive = isActive !== undefined ? Boolean(isActive) : is_active !== undefined ? Boolean(is_active) : true;
 
-      if (!name || !email || !effectivePin || !role) {
-        return res.status(400).json({ error: 'Name, email, role, and PIN are required' });
+      let normalizedUsername: string | null = null;
+      if (username !== undefined && String(username).trim()) {
+        try {
+          normalizedUsername = authService.normalizeUsername(username);
+        } catch (uErr: any) {
+          return res.status(400).json({ error: uErr.message });
+        }
       }
 
-      if (authService.isSuperAdminEmail(email)) {
+      const effectiveEmail = String(email || '').trim().toLowerCase() || (normalizedUsername ? `${normalizedUsername}@starters4u.in` : '');
+
+      if (!name || !effectiveEmail || !effectivePin || !role) {
+        return res.status(400).json({ error: 'Name, username or email, role, and password/PIN are required' });
+      }
+
+      if (effectivePin.length < 4) {
+        return res.status(400).json({ error: 'Password or PIN must be at least 4 characters.' });
+      }
+
+      if (authService.isSuperAdminEmail(effectiveEmail)) {
         return res.status(403).json({ error: 'Forbidden', message: 'The canonical Platform Super Admin email is reserved and cannot be assigned to a new user.' });
       }
 
@@ -1622,13 +1649,14 @@ function verifySmavSaleEvent(req: express.Request): boolean {
       if (effectiveBranchId) {
         const branches = await adminService.getTenantBranches(targetRestaurantId);
         if (!branches.some((b: any) => String(b.id) === String(effectiveBranchId))) {
-          return res.status(400).json({ error: 'Invalid branchId for this restaurant' });
+          return res.status(400).json({ error: 'Invalid outlet/branchId for this restaurant' });
         }
       }
 
       const user = await adminService.createTenantUser(targetRestaurantId, {
         name,
-        email,
+        username: normalizedUsername || undefined,
+        email: effectiveEmail,
         phone,
         role,
         pin: effectivePin,
@@ -1652,6 +1680,7 @@ function verifySmavSaleEvent(req: express.Request): boolean {
           staff: {
             sourceId: String(user.id),
             email: user.email,
+            username: user.username || undefined,
             name: user.name,
             phone: user.phone || undefined,
             role: user.role,
@@ -1665,16 +1694,23 @@ function verifySmavSaleEvent(req: express.Request): boolean {
 
       res.status(201).json({ ...user, smavSync });
     } catch (err: any) {
-      res.status(500).json({ error: 'Failed to create user', details: err.message });
+      const msg = err?.message || 'Failed to create user';
+      const statusCode = /already|duplicate|reserved|must be/i.test(msg) ? 400 : 500;
+      res.status(statusCode).json({ error: msg, details: msg });
     }
   });
 
-  app.patch('/api/admin/users/:id', requireAuth, requireRestaurantTenant, requireRole(['SUPER_ADMIN', 'RESTAURANT_OWNER']), async (req, res) => {
+  app.patch('/api/admin/users/:id', requireAuth, requireRestaurantTenant, requireRole(['SUPER_ADMIN', 'RESTAURANT_OWNER', 'RESTAURANT_ADMIN']), async (req, res) => {
     try {
       const targetRestaurantId =
-        isPlatformAdminRole(req.user?.role) && (req.body?.restaurantId || req.body?.restaurant_id || req.query.restaurantId)
-          ? String(req.body?.restaurantId || req.body?.restaurant_id || req.query.restaurantId)
+        isPlatformAdminRole(req.user?.role) && (req.body?.sourceRestaurantId || req.query.restaurantId)
+          ? String(req.body?.sourceRestaurantId || req.query.restaurantId)
           : req.tenant!.restaurantId;
+
+      const requestedNewRestaurantId =
+        isPlatformAdminRole(req.user?.role) && (req.body?.newRestaurantId || req.body?.restaurantId || req.body?.restaurant_id)
+          ? String(req.body?.newRestaurantId || req.body?.restaurantId || req.body?.restaurant_id)
+          : targetRestaurantId;
 
       const existing = await adminService.getTenantUserById(targetRestaurantId, req.params.id);
       if (!existing) {
@@ -1705,20 +1741,34 @@ function verifySmavSaleEvent(req: express.Request): boolean {
         return res.status(403).json({ error: 'Forbidden', message: 'The canonical Platform Super Admin email is reserved and cannot be assigned to another user.' });
       }
 
-      const effectiveBranchId = req.body?.branchId !== undefined ? req.body.branchId : req.body?.branch_id;
+      const effectiveBranchId =
+        req.body?.branchId !== undefined
+          ? req.body.branchId
+          : req.body?.branch_id !== undefined
+          ? req.body.branch_id
+          : req.body?.outletId !== undefined
+          ? req.body.outletId
+          : req.body?.outlet_id;
       if (effectiveBranchId) {
-        const branches = await adminService.getTenantBranches(targetRestaurantId);
+        const branches = await adminService.getTenantBranches(requestedNewRestaurantId);
         if (!branches.some((b: any) => String(b.id) === String(effectiveBranchId))) {
-          return res.status(400).json({ error: 'Invalid branchId for this restaurant' });
+          return res.status(400).json({ error: 'Invalid outlet/branchId for the selected restaurant' });
         }
       }
 
-      const updated = await adminService.updateTenantUser(targetRestaurantId, req.params.id, req.body);
+      const updated = await adminService.updateTenantUser(targetRestaurantId, req.params.id, {
+        ...req.body,
+        branchId: effectiveBranchId,
+        ...(isPlatformAdminRole(req.user?.role) && requestedNewRestaurantId !== targetRestaurantId
+          ? { newRestaurantId: requestedNewRestaurantId }
+          : {}),
+      });
       if (!updated) {
         return res.status(400).json({ error: 'No valid fields provided for update' });
       }
 
-      const outletCode = await resolveSmavOutletCode(targetRestaurantId);
+      const syncRestId = updated.restaurant_id || requestedNewRestaurantId;
+      const outletCode = await resolveSmavOutletCode(syncRestId);
       let smavSync: any = null;
       if (outletCode && !isPlatformAdminRole(existing.role) && !isPlatformAdminRole(updated.role)) {
         const smavPassword =
@@ -1728,12 +1778,13 @@ function verifySmavSaleEvent(req: express.Request): boolean {
             ? String(req.body.pin).trim()
             : undefined;
         smavSync = await syncUserWithSmavRetry({
-          restaurantId: targetRestaurantId,
+          restaurantId: syncRestId,
           outletCode,
           action: updated.is_active ? 'UPSERT' : 'DISABLE',
           staff: {
             sourceId: String(updated.id),
             email: updated.email,
+            username: updated.username || undefined,
             name: updated.name,
             phone: updated.phone || undefined,
             role: updated.role,
@@ -1747,11 +1798,65 @@ function verifySmavSaleEvent(req: express.Request): boolean {
 
       res.json({ ...updated, smavSync });
     } catch (err: any) {
-      res.status(500).json({ error: 'Failed to update user', details: err.message });
+      const msg = err?.message || 'Failed to update user';
+      const statusCode = /already|duplicate|reserved|must be|Cannot/i.test(msg) ? 400 : 500;
+      res.status(statusCode).json({ error: msg, details: msg });
     }
   });
 
-  app.delete('/api/admin/users/:id', requireAuth, requireRestaurantTenant, requireRole(['SUPER_ADMIN', 'RESTAURANT_OWNER']), async (req, res) => {
+  app.post('/api/admin/users/:id/reset-password', requireAuth, requireRestaurantTenant, requireRole(['SUPER_ADMIN', 'RESTAURANT_OWNER', 'RESTAURANT_ADMIN']), async (req, res) => {
+    try {
+      const targetRestaurantId =
+        isPlatformAdminRole(req.user?.role) && (req.body?.restaurantId || req.query.restaurantId)
+          ? String(req.body?.restaurantId || req.query.restaurantId)
+          : req.tenant!.restaurantId;
+
+      const newPassword = String(req.body?.password || req.body?.newPassword || req.body?.pin || '').trim();
+      if (newPassword.length < 4) {
+        return res.status(400).json({ error: 'New password or PIN must be at least 4 characters.' });
+      }
+
+      const existing = await adminService.getTenantUserById(targetRestaurantId, req.params.id);
+      if (!existing) {
+        return res.status(404).json({ error: 'User not found' });
+      }
+
+      const targetIsCanonicalSuper = authService.isSuperAdminEmail(existing.email);
+      if ((isPlatformAdminRole(existing.role) || targetIsCanonicalSuper) && !isPlatformAdminRole(req.user?.role)) {
+        return res.status(403).json({ error: 'Forbidden', message: 'Only a Platform Super Admin can reset a Super Admin password.' });
+      }
+
+      const updated = await adminService.updateTenantUser(targetRestaurantId, req.params.id, {
+        password: newPassword,
+      });
+
+      const outletCode = await resolveSmavOutletCode(targetRestaurantId);
+      let smavSync: any = null;
+      if (outletCode && updated && !isPlatformAdminRole(updated.role)) {
+        smavSync = await syncUserWithSmavRetry({
+          restaurantId: targetRestaurantId,
+          outletCode,
+          action: updated.is_active ? 'UPSERT' : 'DISABLE',
+          staff: {
+            sourceId: String(updated.id),
+            email: updated.email,
+            username: updated.username || undefined,
+            name: updated.name,
+            phone: updated.phone || undefined,
+            role: updated.role,
+            active: Boolean(updated.is_active),
+            password: newPassword,
+          },
+        });
+      }
+
+      res.json({ success: true, message: 'Password updated securely.', user: updated, smavSync });
+    } catch (err: any) {
+      res.status(500).json({ error: 'Failed to reset password', details: err.message });
+    }
+  });
+
+  app.delete('/api/admin/users/:id', requireAuth, requireRestaurantTenant, requireRole(['SUPER_ADMIN', 'RESTAURANT_OWNER', 'RESTAURANT_ADMIN']), async (req, res) => {
     try {
       const targetRestaurantId =
         isPlatformAdminRole(req.user?.role) && ((req.query.restaurantId as string) || (req.query.restaurant_id as string))
@@ -2210,6 +2315,125 @@ function verifySmavSaleEvent(req: express.Request): boolean {
       });
     } catch (err: any) {
       res.status(500).json({ error: 'Failed to update restaurant details', details: err.message });
+    }
+  });
+
+  // Platform Super Admin: Create or Configure Independent Restaurant Administrator (e.g. maatidum_admin)
+  app.post('/api/platform/restaurants/:id/admin-user', requireAuth, requirePlatformAdmin, async (req, res) => {
+    try {
+      const restaurantId = req.params.id;
+      const detail = await onboardingService.getPlatformRestaurantDetail(restaurantId);
+      if (!detail) {
+        return res.status(404).json({ error: 'Restaurant not found.' });
+      }
+
+      const { name, username, email, phone, password, branchId, userId } = req.body || {};
+      const rawUsername = String(username || '').trim();
+      if (!rawUsername) {
+        return res.status(400).json({ error: 'Administrator username is required.' });
+      }
+
+      let normalizedUsername: string;
+      try {
+        normalizedUsername = authService.normalizeUsername(rawUsername);
+      } catch (uErr: any) {
+        return res.status(400).json({ error: uErr.message });
+      }
+
+      const rawPassword = String(password || '').trim();
+      if (rawPassword.length < 6) {
+        return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+      }
+
+      const effectiveEmail = String(email || '').trim().toLowerCase() || `${normalizedUsername}@starters4u.in`;
+      if (authService.isSuperAdminEmail(effectiveEmail)) {
+        return res.status(403).json({ error: 'The canonical Platform Super Admin email is reserved.' });
+      }
+
+      const effectiveBranchId = branchId ? String(branchId).trim() : undefined;
+      if (effectiveBranchId) {
+        const branches = await adminService.getTenantBranches(restaurantId);
+        if (!branches.some((b: any) => String(b.id) === String(effectiveBranchId))) {
+          return res.status(400).json({ error: 'Selected outlet does not belong to this restaurant.' });
+        }
+      }
+
+      const existingUsers = await adminService.getTenantUsers(restaurantId);
+      const targetUser = userId
+        ? existingUsers.find((u: any) => String(u.id) === String(userId))
+        : existingUsers.find(
+            (u: any) =>
+              String(u.username || '').trim().toLowerCase() === normalizedUsername ||
+              String(u.email || '').trim().toLowerCase() === effectiveEmail
+          );
+
+      if (targetUser && authService.isSuperAdminEmail(targetUser.email)) {
+        return res.status(403).json({ error: 'Cannot modify the canonical Platform Super Admin account through restaurant admin setup.' });
+      }
+
+      let savedUser: any;
+      let mode: 'created' | 'updated';
+
+      if (targetUser) {
+        savedUser = await adminService.updateTenantUser(restaurantId, String(targetUser.id), {
+          name: name ? String(name).trim() : targetUser.name,
+          username: normalizedUsername,
+          email: email ? effectiveEmail : targetUser.email,
+          phone: phone !== undefined ? String(phone).trim() : targetUser.phone,
+          role: 'RESTAURANT_ADMIN',
+          branchId: branchId !== undefined ? (effectiveBranchId || null) : targetUser.branch_id,
+          isActive: true,
+          password: rawPassword,
+        });
+        mode = 'updated';
+      } else {
+        savedUser = await adminService.createTenantUser(restaurantId, {
+          name: String(name || detail.restaurant.ownerName || `${detail.restaurant.name} Admin`).trim(),
+          username: normalizedUsername,
+          email: effectiveEmail,
+          phone: phone ? String(phone).trim() : detail.restaurant.phone,
+          role: 'RESTAURANT_ADMIN',
+          pin: rawPassword,
+          branchId: effectiveBranchId,
+          isActive: true,
+        });
+        mode = 'created';
+      }
+
+      const outletCode = await resolveSmavOutletCode(restaurantId, detail.restaurant.slug);
+      let smavSync: any = null;
+      if (outletCode && savedUser) {
+        smavSync = await syncUserWithSmavRetry({
+          restaurantId,
+          outletCode,
+          action: 'UPSERT',
+          staff: {
+            sourceId: String(savedUser.id),
+            email: savedUser.email,
+            username: savedUser.username || normalizedUsername,
+            name: savedUser.name,
+            phone: savedUser.phone || undefined,
+            role: savedUser.role,
+            active: true,
+            password: rawPassword,
+          },
+        });
+      }
+
+      res.status(mode === 'created' ? 201 : 200).json({
+        success: true,
+        mode,
+        message:
+          mode === 'created'
+            ? `Administrator account "${normalizedUsername}" created securely.`
+            : `Administrator account "${normalizedUsername}" updated securely.`,
+        user: savedUser,
+        smavSync,
+      });
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to configure restaurant administrator';
+      const statusCode = /already|duplicate|reserved|must be|Cannot/i.test(msg) ? 400 : 500;
+      res.status(statusCode).json({ error: msg, details: msg });
     }
   });
 

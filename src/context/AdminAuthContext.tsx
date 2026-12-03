@@ -3,13 +3,29 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 export interface AdminUser {
   userId: string;
   name: string;
+  username?: string;
   email: string;
-  role: 'SUPER_ADMIN' | 'RESTAURANT_OWNER' | 'BRANCH_MANAGER' | 'CASHIER' | 'KITCHEN' | string;
+  role:
+    | 'SUPER_ADMIN'
+    | 'RESTAURANT_OWNER'
+    | 'RESTAURANT_ADMIN'
+    | 'BRANCH_MANAGER'
+    | 'CASHIER'
+    | 'KITCHEN'
+    | 'STAFF'
+    | string;
   restaurantId: string;
   branchId?: string;
   restaurantName?: string;
   branchName?: string;
   restaurantSlug?: string;
+}
+
+export interface AuthorizedBranch {
+  id: string;
+  name: string;
+  slug?: string;
+  isActive?: boolean;
 }
 
 export interface RestaurantInfo {
@@ -23,11 +39,14 @@ export interface RestaurantInfo {
 interface AdminAuthContextType {
   user: AdminUser | null;
   restaurant: RestaurantInfo | null;
+  authorizedBranches: AuthorizedBranch[];
+  selectedBranchId: string | null;
+  setSelectedBranchId: (branchId: string | null) => void;
   token: string | null;
   isAuthenticated: boolean;
   isLoading: boolean;
   isSuperAdmin: boolean;
-  login: (email: string, passwordOrPin: string, restaurantSlug?: string) => Promise<{ success: boolean; message?: string }>;
+  login: (identifier: string, passwordOrPin: string, restaurantSlug?: string) => Promise<{ success: boolean; message?: string }>;
   logout: () => Promise<void>;
   adminFetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   refreshProfile: () => Promise<void>;
@@ -40,6 +59,7 @@ const AdminAuthContext = createContext<AdminAuthContextType | undefined>(undefin
 const LOCAL_STORAGE_TOKEN_KEY = 'starters4u_admin_jwt_token';
 const LOCAL_STORAGE_USER_KEY = 'starters4u_admin_user_profile';
 const SESSION_TARGET_RESTAURANT_KEY = 'starters4u_superadmin_target_restaurant';
+const SESSION_SELECTED_BRANCH_KEY = 'starters4u_admin_selected_branch';
 
 function isPlatformSuperAdminRole(role?: string | null): boolean {
   const r = String(role || '').trim().toUpperCase();
@@ -58,6 +78,15 @@ function readStoredTargetRestaurant(): RestaurantInfo | null {
   return null;
 }
 
+function readStoredSelectedBranch(): string | null {
+  try {
+    const raw = sessionStorage.getItem(SESSION_SELECTED_BRANCH_KEY);
+    return raw && raw.trim() ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [token, setToken] = useState<string | null>(() => {
     try {
@@ -69,6 +98,10 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const [user, setUser] = useState<AdminUser | null>(null);
   const [restaurant, setRestaurant] = useState<RestaurantInfo | null>(null);
+  const [authorizedBranches, setAuthorizedBranches] = useState<AuthorizedBranch[]>([]);
+  const [selectedBranchId, setSelectedBranchIdState] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? readStoredSelectedBranch() : null
+  );
   const [targetRestaurant, setTargetRestaurant] = useState<RestaurantInfo | null>(() =>
     typeof window !== 'undefined' ? readStoredTargetRestaurant() : null
   );
@@ -77,23 +110,39 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const isSuperAdmin = isPlatformSuperAdminRole(user?.role);
 
+  const setSelectedBranchId = useCallback((branchId: string | null) => {
+    const normalized = branchId && branchId.trim() ? branchId.trim() : null;
+    setSelectedBranchIdState(normalized);
+    try {
+      if (normalized) {
+        sessionStorage.setItem(SESSION_SELECTED_BRANCH_KEY, normalized);
+      } else {
+        sessionStorage.removeItem(SESSION_SELECTED_BRANCH_KEY);
+      }
+    } catch {}
+  }, []);
+
   const switchRestaurantContext = useCallback((target: RestaurantInfo) => {
     setTargetRestaurant(target);
     setRestaurant(target);
+    setAuthorizedBranches([]);
+    setSelectedBranchId(null);
     try {
       sessionStorage.setItem(SESSION_TARGET_RESTAURANT_KEY, JSON.stringify(target));
     } catch {}
-  }, []);
+  }, [setSelectedBranchId]);
 
   const clearRestaurantContext = useCallback(() => {
     setTargetRestaurant(null);
+    setAuthorizedBranches([]);
+    setSelectedBranchId(null);
     try {
       sessionStorage.removeItem(SESSION_TARGET_RESTAURANT_KEY);
     } catch {}
-  }, []);
+  }, [setSelectedBranchId]);
 
-  // Authenticated fetch wrapper that automatically appends Authorization header
-  // and x-restaurant-id when Platform Super Admin has switched into a target restaurant portal
+  // Authenticated fetch wrapper that automatically appends Authorization header,
+  // x-restaurant-id when Platform Super Admin targets a restaurant, and x-branch-id when outlet-scoped
   const adminFetch = useCallback(
     async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
       const headers = new Headers(init.headers || {});
@@ -108,6 +157,9 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           headers.set('x-restaurant-id', activeTarget.id);
         }
       }
+      if (selectedBranchId && !headers.has('x-branch-id')) {
+        headers.set('x-branch-id', selectedBranchId);
+      }
       if (!headers.has('Content-Type') && !(init.body instanceof FormData)) {
         headers.set('Content-Type', 'application/json');
       }
@@ -116,7 +168,7 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         headers,
       });
     },
-    [token, user?.role, targetRestaurant]
+    [token, user?.role, targetRestaurant, selectedBranchId]
   );
 
   // Verify and refresh active session with the backend server
@@ -127,6 +179,8 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     if (!activeToken) {
       setUser(null);
       setRestaurant(null);
+      setAuthorizedBranches([]);
+      setSelectedBranchId(null);
       setIsVerified(false);
       setIsLoading(false);
       return;
@@ -151,11 +205,27 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         if (data.user) {
           const effectiveToken = data.token || activeToken;
           const userIsSuper = isPlatformSuperAdminRole(data.user.role);
+          const branches: AuthorizedBranch[] = Array.isArray(data.authorizedBranches)
+            ? data.authorizedBranches
+            : [];
           setUser(data.user);
+          setAuthorizedBranches(branches);
           if (effectiveToken !== token) {
             setToken(effectiveToken);
           }
           setIsVerified(true);
+
+          const currentStoredBranch = typeof window !== 'undefined' ? readStoredSelectedBranch() : null;
+          if (branches.length === 1) {
+            setSelectedBranchId(branches[0].id);
+          } else if (currentStoredBranch && branches.some((b) => String(b.id) === String(currentStoredBranch))) {
+            setSelectedBranchId(currentStoredBranch);
+          } else if (data.user.branchId && branches.some((b) => String(b.id) === String(data.user.branchId))) {
+            setSelectedBranchId(data.user.branchId);
+          } else {
+            setSelectedBranchId(null);
+          }
+
           try {
             localStorage.setItem(LOCAL_STORAGE_TOKEN_KEY, effectiveToken);
             localStorage.setItem(LOCAL_STORAGE_USER_KEY, JSON.stringify(data.user));
@@ -171,7 +241,7 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             setRestaurant({
               id: data.user.restaurantId,
               name: data.user.restaurantName || 'Restaurant Admin',
-              slug: data.user.restaurantSlug || 'restaurant',
+              slug: data.user.restaurantSlug || '',
               currency: 'INR',
             });
           }
@@ -183,6 +253,8 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setToken(null);
         setUser(null);
         setRestaurant(null);
+        setAuthorizedBranches([]);
+        setSelectedBranchId(null);
         setTargetRestaurant(null);
         setIsVerified(false);
         try {
@@ -197,6 +269,8 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setToken(null);
       setUser(null);
       setRestaurant(null);
+      setAuthorizedBranches([]);
+      setSelectedBranchId(null);
       setTargetRestaurant(null);
       setIsVerified(false);
       try {
@@ -207,36 +281,51 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     } finally {
       setIsLoading(false);
     }
-  }, [token]);
+  }, [token, setSelectedBranchId]);
 
   useEffect(() => {
     refreshProfile();
   }, [refreshProfile]);
 
   const login = async (
-    email: string,
+    identifier: string,
     passwordOrPin: string,
     restaurantSlug?: string
   ): Promise<{ success: boolean; message?: string }> => {
     try {
+      const cleanId = identifier.trim();
+      const cleanCred = passwordOrPin.trim();
       const res = await fetch('/api/admin/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: email.trim(),
-          password: passwordOrPin.trim(),
-          pin: passwordOrPin.trim(),
-          restaurantSlug,
+          identifier: cleanId,
+          username: cleanId,
+          email: cleanId,
+          password: cleanCred,
+          pin: cleanCred,
+          ...(restaurantSlug ? { restaurantSlug } : {}),
         }),
       });
 
       const data = await res.json();
 
       if (res.ok && data.success && data.token) {
+        const branches: AuthorizedBranch[] = Array.isArray(data.authorizedBranches)
+          ? data.authorizedBranches
+          : [];
         setToken(data.token);
         setUser(data.user);
+        setAuthorizedBranches(branches);
         setIsVerified(true);
         setTargetRestaurant(null);
+        if (branches.length === 1) {
+          setSelectedBranchId(branches[0].id);
+        } else if (data.user?.branchId && branches.some((b) => String(b.id) === String(data.user.branchId))) {
+          setSelectedBranchId(data.user.branchId);
+        } else {
+          setSelectedBranchId(null);
+        }
         if (data.restaurant) {
           setRestaurant(data.restaurant);
         }
@@ -250,7 +339,7 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
       return {
         success: false,
-        message: data.error || data.message || 'Invalid credentials. Please verify your email and password.',
+        message: data.error || data.message || 'Invalid credentials. Please verify your username/email and password.',
       };
     } catch (err: any) {
       return {
@@ -269,6 +358,8 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setToken(null);
     setUser(null);
     setRestaurant(null);
+    setAuthorizedBranches([]);
+    setSelectedBranchId(null);
     setTargetRestaurant(null);
     setIsVerified(false);
     try {
@@ -283,6 +374,9 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       value={{
         user,
         restaurant: isSuperAdmin && targetRestaurant ? targetRestaurant : restaurant,
+        authorizedBranches,
+        selectedBranchId,
+        setSelectedBranchId,
         token,
         isAuthenticated: Boolean(token && user && isVerified),
         isLoading,

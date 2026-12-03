@@ -95,17 +95,24 @@ function proceedWithTenant(req: Request, res: Response, next: NextFunction) {
     }
   }
 
-  // 4. Branch access enforcement:
-  const requestedBranchId =
+  // 4. Branch / Outlet access enforcement:
+  const requestedBranchId = String(
     req.params.branchId ||
-    (req.query.branch_id as string) ||
-    (req.body && req.body.branch_id);
+      (req.query.branch_id as string) ||
+      (req.query.branchId as string) ||
+      (req.query.outlet_id as string) ||
+      (req.query.outletId as string) ||
+      (req.headers['x-branch-id'] as string) ||
+      (req.headers['x-outlet-id'] as string) ||
+      (req.body && (req.body.branch_id || req.body.branchId || req.body.outlet_id || req.body.outletId)) ||
+      ''
+  ).trim();
 
   if (requestedBranchId && !tenant.hasAllBranchAccess && tenant.branchId) {
     if (requestedBranchId !== tenant.branchId) {
       return res.status(403).json({
         error: 'Forbidden',
-        message: `Access denied: You are assigned to branch ${tenant.branchId} and cannot access branch ${requestedBranchId}.`,
+        message: `Access denied: You are assigned to outlet ${tenant.branchId} and cannot access outlet ${requestedBranchId}.`,
       });
     }
   }

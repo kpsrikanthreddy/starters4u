@@ -2,16 +2,13 @@ import React, { useState } from 'react';
 import { useAdminAuth } from '../../context/AdminAuthContext';
 import {
   Lock,
-  Mail,
+  User,
   ShieldAlert,
   ArrowRight,
   Eye,
   EyeOff,
   Building2,
-  Sparkles,
   ShieldCheck,
-  CheckCircle2,
-  Globe,
 } from 'lucide-react';
 
 interface AdminLoginProps {
@@ -21,9 +18,8 @@ interface AdminLoginProps {
 export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess }) => {
   const { login } = useAdminAuth();
 
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
-  const [restaurantSlug, setRestaurantSlug] = useState('mozz');
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -32,24 +28,24 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess }) => {
     e.preventDefault();
     setErrorMessage('');
 
-    if (!email.trim()) {
-      setErrorMessage('Please enter your admin email address.');
+    if (!identifier.trim()) {
+      setErrorMessage('Please enter your username or email address.');
       return;
     }
     if (!password.trim()) {
-      setErrorMessage('Please enter your secret password or PIN.');
+      setErrorMessage('Please enter your password or PIN.');
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const result = await login(email, password, restaurantSlug);
+      const result = await login(identifier, password);
       if (result.success) {
         if (onLoginSuccess) {
           onLoginSuccess();
         }
       } else {
-        setErrorMessage(result.message || 'Invalid email or password. Please try again.');
+        setErrorMessage(result.message || 'Invalid username/email or password. Please try again.');
       }
     } catch (err: any) {
       setErrorMessage(err.message || 'Network error occurred during login.');
@@ -76,10 +72,10 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess }) => {
         </div>
 
         <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
-          Restaurant Admin Portal
+          Starters4U Admin Portal
         </h1>
         <p className="mt-2 text-xs sm:text-sm text-slate-400 max-w-sm mx-auto">
-          Secure, tenant-isolated operations for orders, KOT kitchen stations, live menu, and payments.
+          Sign in with your username or email. Your authorized restaurant and outlet are resolved automatically.
         </p>
       </div>
 
@@ -97,21 +93,21 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess }) => {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-5">
-            {/* Email Field */}
+            {/* Username or Email Field */}
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1.5">
-                Staff / Admin Email Address
+                Username or Email
               </label>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500">
-                  <Mail className="w-4 h-4" />
+                  <User className="w-4 h-4" />
                 </div>
                 <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admin@mozzpizzateria.com"
-                  autoComplete="email"
+                  type="text"
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  placeholder="e.g. maatidum_admin or admin@restaurant.com"
+                  autoComplete="username"
                   required
                   className="block w-full pl-10 pr-3 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-white text-xs placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-rose-500 focus:border-transparent transition"
                 />
@@ -122,9 +118,9 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess }) => {
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="block text-xs font-bold text-slate-300">
-                  Secret PIN / Password
+                  Password / PIN
                 </label>
-                <span className="text-[10px] text-slate-500">Encrypted with Bcrypt (12 rounds)</span>
+                <span className="text-[10px] text-slate-500">Secured with Bcrypt</span>
               </div>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500">
@@ -150,25 +146,6 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess }) => {
               </div>
             </div>
 
-            {/* Restaurant Slug Field (Optional Multi-tenant identifier) */}
-            <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1.5">
-                Restaurant Outlet Slug
-              </label>
-              <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500">
-                  <Building2 className="w-4 h-4" />
-                </div>
-                <input
-                  type="text"
-                  value={restaurantSlug}
-                  onChange={(e) => setRestaurantSlug(e.target.value)}
-                  placeholder="mozz"
-                  className="block w-full pl-10 pr-3 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-white text-xs placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-rose-500 focus:border-transparent transition"
-                />
-              </div>
-            </div>
-
             {/* Submit Button */}
             <button
               type="submit"
@@ -191,10 +168,10 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess }) => {
         <div className="mt-6 text-center text-slate-500 text-[11px] space-y-1">
           <p className="flex items-center justify-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-            <span>Protected by PostgreSQL Multi-Tenant Row Security & JWT Tokens</span>
+            <span>Protected by Multi-Tenant Isolation & Role-Based Access Control</span>
           </p>
           <p>
-            Starters4U Restaurant Operating System • Dedicated Domain: <span className="font-mono text-slate-400">admin.starters4u.in</span>
+            Starters4U Restaurant Operating System • <span className="font-mono text-slate-400">admin.starters4u.in</span>
           </p>
         </div>
       </div>

@@ -41,6 +41,23 @@ export async function verifyPassword(passwordOrPin: string, hash: string): Promi
   }
 }
 
+export function normalizeUsername(raw?: string | null): string | null {
+  if (raw === undefined || raw === null) return null;
+  const cleaned = String(raw).trim().toLowerCase();
+  if (!cleaned) return null;
+  if (!/^[a-z0-9][a-z0-9._@-]{2,99}$/.test(cleaned)) {
+    throw new Error('Username must be 3-100 characters using letters, numbers, dots, underscores, or hyphens.');
+  }
+  return cleaned;
+}
+
+export interface AuthorizedOutletSummary {
+  id: string;
+  name: string;
+  slug?: string;
+  address?: string;
+}
+
 export interface AdminLoginResult {
   success: boolean;
   message?: string;
@@ -53,6 +70,56 @@ export interface AdminLoginResult {
     logoUrl?: string;
     currency: string;
   };
+  authorizedBranches?: AuthorizedOutletSummary[];
+}
+
+export async function getAuthorizedBranchesForUser(
+  restaurantId: string,
+  role: string,
+  assignedBranchId?: string | null
+): Promise<AuthorizedOutletSummary[]> {
+  const normRole = normalizeUserRole(role);
+  const hasAllBranchAccess =
+    normRole === 'SUPER_ADMIN' ||
+    normRole === 'RESTAURANT_OWNER' ||
+    normRole === 'RESTAURANT_ADMIN' ||
+    !assignedBranchId;
+
+  if (isPostgresRunning()) {
+    try {
+      const res = hasAllBranchAccess
+        ? await query(
+            `SELECT id, name, slug, address FROM restaurant_branches WHERE restaurant_id = $1 AND is_active = TRUE ORDER BY created_at ASC`,
+            [restaurantId]
+          )
+        : await query(
+            `SELECT id, name, slug, address FROM restaurant_branches WHERE restaurant_id = $1 AND id = $2 AND is_active = TRUE LIMIT 1`,
+            [restaurantId, assignedBranchId]
+          );
+      return res.rows.map((b: any) => ({
+        id: b.id,
+        name: b.name,
+        slug: b.slug,
+        address: b.address,
+      }));
+    } catch (err: any) {
+      console.warn('[AuthService] Warning fetching authorized branches in PG:', err?.message);
+    }
+  }
+
+  return inMemoryDb.restaurant_branches
+    .filter(
+      (b) =>
+        b.restaurant_id === restaurantId &&
+        b.is_active !== false &&
+        (hasAllBranchAccess || String(b.id) === String(assignedBranchId))
+    )
+    .map((b) => ({
+      id: b.id,
+      name: b.name,
+      slug: b.slug,
+      address: b.address,
+    }));
 }
 
 /**
@@ -225,19 +292,20 @@ export async function ensureAdminUserInitialized(
 }
 
 /**
- * Authenticates an admin user using email + PIN/password.
- * Validates against PostgreSQL or in-memory fallback, and returns signed JWT.
+ * Authenticates an admin or staff user using username OR email + password/PIN.
+ * Validates against PostgreSQL or in-memory fallback, resolves authorized restaurant & outlets,
+ * and returns a signed JWT without ever exposing plaintext credentials.
  */
 export async function authenticateAdminUser(
-  email: string,
+  identifier: string,
   passwordOrPin: string,
-  restaurantSlug?: string
+  _restaurantSlug?: string
 ): Promise<AdminLoginResult> {
-  const cleanEmail = (email || '').trim().toLowerCase();
+  const cleanIdentifier = (identifier || '').trim().toLowerCase();
   const cleanPass = (passwordOrPin || '').trim();
 
-  if (!cleanEmail) {
-    return { success: false, message: 'Email address is required.' };
+  if (!cleanIdentifier) {
+    return { success: false, message: 'Username or email is required.' };
   }
   if (!cleanPass) {
     return { success: false, message: 'Password or PIN is required.' };
@@ -247,17 +315,18 @@ export async function authenticateAdminUser(
   if (isPostgresRunning()) {
     try {
       const sql = `
-        SELECT u.id, u.restaurant_id, u.branch_id, u.name, u.email, u.role, u.pin_hash, u.is_active,
+        SELECT u.id, u.restaurant_id, u.branch_id, u.name, u.email, u.username, u.role, u.pin_hash, u.is_active,
                r.name as restaurant_name, r.slug as restaurant_slug, r.logo_url, r.currency,
                b.name as branch_name
         FROM restaurant_users u
         LEFT JOIN restaurants r ON u.restaurant_id = r.id
         LEFT JOIN restaurant_branches b ON u.branch_id = b.id
-        WHERE LOWER(u.email) = $1 AND u.is_active = TRUE
+        WHERE (LOWER(u.email) = $1 OR LOWER(COALESCE(u.username, '')) = $1)
+          AND u.is_active = TRUE
         ORDER BY CASE WHEN LOWER(u.role) IN ('super_admin', 'superadmin', 'platform_admin') THEN 0 ELSE 1 END, u.created_at ASC
         LIMIT 1;
       `;
-      const res = await query(sql, [cleanEmail]);
+      const res = await query(sql, [cleanIdentifier]);
 
       if (res.rows.length > 0) {
         const row = res.rows[0];
@@ -274,16 +343,24 @@ export async function authenticateAdminUser(
             ).catch((e: any) => console.warn('[AuthService] SuperAdmin self-heal warning:', e?.message));
           }
 
+          const authorizedBranches = await getAuthorizedBranchesForUser(row.restaurant_id, role, row.branch_id);
+          const resolvedBranchId = row.branch_id || (authorizedBranches.length === 1 ? authorizedBranches[0].id : undefined);
+          const resolvedBranchName =
+            row.branch_name ||
+            authorizedBranches.find((b) => b.id === resolvedBranchId)?.name ||
+            (authorizedBranches.length === 1 ? authorizedBranches[0].name : 'All Outlets');
+
           const authUser: AuthenticatedUser = {
             userId: row.id,
             name: row.name,
             email: row.email,
+            username: row.username || undefined,
             role,
             restaurantId: row.restaurant_id,
-            branchId: row.branch_id || undefined,
-            restaurantName: row.restaurant_name || 'MOZZ Pizzateria',
-            branchName: row.branch_name || 'Main Outlet',
-            restaurantSlug: row.restaurant_slug || 'mozz',
+            branchId: resolvedBranchId,
+            restaurantName: row.restaurant_name || 'Restaurant Admin',
+            branchName: resolvedBranchName,
+            restaurantSlug: row.restaurant_slug || '',
           };
 
           const token = signAuthToken(authUser);
@@ -294,11 +371,12 @@ export async function authenticateAdminUser(
             user: authUser,
             restaurant: {
               id: row.restaurant_id,
-              name: row.restaurant_name || 'MOZZ Pizzateria',
-              slug: row.restaurant_slug || 'mozz',
+              name: row.restaurant_name || 'Restaurant Admin',
+              slug: row.restaurant_slug || '',
               logoUrl: row.logo_url,
               currency: row.currency || 'INR',
             },
+            authorizedBranches,
           };
         }
       }
@@ -309,27 +387,21 @@ export async function authenticateAdminUser(
 
   // 2. In-Memory Store Authentication (Fallback)
   const user = inMemoryDb.restaurant_users.find(
-    (u) => u.email.toLowerCase() === cleanEmail && u.is_active
+    (u) =>
+      u.is_active &&
+      (String(u.email || '').trim().toLowerCase() === cleanIdentifier ||
+        (u.username && String(u.username).trim().toLowerCase() === cleanIdentifier))
   );
 
   if (user) {
-    let isValid = false;
-    if (user.pin_hash && (user.pin_hash.startsWith('$2a$') || user.pin_hash.startsWith('$2b$'))) {
-      isValid = await verifyPassword(cleanPass, user.pin_hash);
-    } else {
-      // In production, unhashed plain text PINs are strictly disallowed
-      if (process.env.NODE_ENV === 'production') {
-        isValid = false;
-      } else {
-        isValid = await verifyPassword(cleanPass, user.pin_hash);
-      }
-    }
+    const isValid =
+      Boolean(user.pin_hash) && (await verifyPassword(cleanPass, user.pin_hash));
 
     if (isValid) {
       const rest = inMemoryDb.restaurants.find((r) => r.id === user.restaurant_id) || {
-        id: DEFAULT_RESTAURANT_ID,
-        name: 'MOZZ Chinese & Pizzateria',
-        slug: 'mozz',
+        id: user.restaurant_id,
+        name: 'Restaurant Admin',
+        slug: '',
         currency: 'INR',
       };
       const branch = inMemoryDb.restaurant_branches.find((b) => b.id === user.branch_id);
@@ -339,15 +411,23 @@ export async function authenticateAdminUser(
         user.role = 'SUPER_ADMIN';
       }
 
+      const authorizedBranches = await getAuthorizedBranchesForUser(user.restaurant_id, role, user.branch_id);
+      const resolvedBranchId = user.branch_id || (authorizedBranches.length === 1 ? authorizedBranches[0].id : undefined);
+      const resolvedBranchName =
+        branch?.name ||
+        authorizedBranches.find((b) => b.id === resolvedBranchId)?.name ||
+        (authorizedBranches.length === 1 ? authorizedBranches[0].name : 'All Outlets');
+
       const authUser: AuthenticatedUser = {
         userId: user.id,
         name: user.name,
         email: user.email,
+        username: user.username || undefined,
         role,
         restaurantId: user.restaurant_id,
-        branchId: user.branch_id || undefined,
+        branchId: resolvedBranchId,
         restaurantName: rest.name,
-        branchName: branch?.name || 'Main Outlet',
+        branchName: resolvedBranchName,
         restaurantSlug: rest.slug,
       };
 
@@ -363,6 +443,7 @@ export async function authenticateAdminUser(
           slug: rest.slug,
           currency: rest.currency || 'INR',
         },
+        authorizedBranches,
       };
     }
   }
@@ -370,7 +451,7 @@ export async function authenticateAdminUser(
   // Generic secure failure response (prevents account enumeration and eliminates backdoors)
   return {
     success: false,
-    message: 'Invalid credentials. Please verify your email and password or PIN.',
+    message: 'Invalid credentials. Please verify your username/email and password.',
   };
 }
 
@@ -397,7 +478,7 @@ export async function refreshAuthenticatedUser(
   if (isPostgresRunning() && (tokenUser.userId || emailLower)) {
     try {
       const res = await query(
-        `SELECT u.id, u.restaurant_id, u.branch_id, u.name, u.email, u.role, u.is_active,
+        `SELECT u.id, u.restaurant_id, u.branch_id, u.name, u.email, u.username, u.role, u.is_active,
                 r.name as restaurant_name, r.slug as restaurant_slug, b.name as branch_name
          FROM restaurant_users u
          LEFT JOIN restaurants r ON u.restaurant_id = r.id
@@ -426,17 +507,20 @@ export async function refreshAuthenticatedUser(
           userId: row.id,
           name: row.name,
           email: row.email,
+          username: row.username || undefined,
           role: freshRole,
           restaurantId: row.restaurant_id,
           branchId: row.branch_id || undefined,
-          restaurantName: row.restaurant_name || tokenUser.restaurantName || 'MOZZ Pizzateria',
+          restaurantName: row.restaurant_name || tokenUser.restaurantName || 'Restaurant Admin',
           branchName: row.branch_name || tokenUser.branchName || 'Main Outlet',
-          restaurantSlug: row.restaurant_slug || tokenUser.restaurantSlug || 'mozz',
+          restaurantSlug: row.restaurant_slug || tokenUser.restaurantSlug || '',
         };
         const changed =
           refreshed.role !== tokenUser.role ||
           refreshed.name !== tokenUser.name ||
-          refreshed.restaurantId !== tokenUser.restaurantId;
+          refreshed.restaurantId !== tokenUser.restaurantId ||
+          refreshed.branchId !== tokenUser.branchId ||
+          refreshed.username !== tokenUser.username;
         return { active: true, user: refreshed, changed };
       }
     } catch (err: any) {
@@ -466,17 +550,20 @@ export async function refreshAuthenticatedUser(
       userId: memUser.id,
       name: memUser.name,
       email: memUser.email,
+      username: memUser.username || undefined,
       role: freshRole,
       restaurantId: memUser.restaurant_id,
       branchId: memUser.branch_id || undefined,
-      restaurantName: rest?.name || tokenUser.restaurantName || 'MOZZ Pizzateria',
+      restaurantName: rest?.name || tokenUser.restaurantName || 'Restaurant Admin',
       branchName: branch?.name || tokenUser.branchName || 'Main Outlet',
-      restaurantSlug: rest?.slug || tokenUser.restaurantSlug || 'mozz',
+      restaurantSlug: rest?.slug || tokenUser.restaurantSlug || '',
     };
     const changed =
       refreshed.role !== tokenUser.role ||
       refreshed.name !== tokenUser.name ||
-      refreshed.restaurantId !== tokenUser.restaurantId;
+      refreshed.restaurantId !== tokenUser.restaurantId ||
+      refreshed.branchId !== tokenUser.branchId ||
+      refreshed.username !== tokenUser.username;
     return { active: true, user: refreshed, changed };
   }
 

@@ -50,7 +50,7 @@ type AdminSection =
   | 'settings';
 
 export const AdminApp: React.FC = () => {
-  const { user, restaurant, isAuthenticated, isLoading } = useAdminAuth();
+  const { user, restaurant, selectedBranchId, isAuthenticated, isLoading } = useAdminAuth();
 
   const [activeSection, setActiveSection] = useState<AdminSection>(() => {
     if (typeof window !== 'undefined') {
@@ -102,20 +102,24 @@ export const AdminApp: React.FC = () => {
       ? 'RESTAURANT_OWNER'
       : rawRole === 'MANAGER'
       ? 'BRANCH_MANAGER'
+      : rawRole === 'CHEF'
+      ? 'KITCHEN'
+      : rawRole === 'WAITER' || rawRole === 'RIDER'
+      ? 'STAFF'
       : rawRole;
 
   const navItems = React.useMemo(() => {
     const allItems: { id: AdminSection; label: string; icon: React.ReactNode; allowedRoles: string[] }[] = [
       { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4" />, allowedRoles: ['SUPER_ADMIN', 'RESTAURANT_OWNER', 'BRANCH_MANAGER'] },
-      { id: 'orders', label: 'Orders & Kitchen', icon: <ChefHat className="w-4 h-4" />, allowedRoles: ['SUPER_ADMIN', 'RESTAURANT_OWNER', 'BRANCH_MANAGER', 'CASHIER', 'KITCHEN'] },
-      { id: 'pos', label: 'POS Billing', icon: <ShoppingBag className="w-4 h-4" />, allowedRoles: ['SUPER_ADMIN', 'RESTAURANT_OWNER', 'BRANCH_MANAGER', 'CASHIER'] },
+      { id: 'orders', label: 'Orders & Kitchen', icon: <ChefHat className="w-4 h-4" />, allowedRoles: ['SUPER_ADMIN', 'RESTAURANT_OWNER', 'BRANCH_MANAGER', 'CASHIER', 'KITCHEN', 'STAFF'] },
+      { id: 'pos', label: 'POS Billing', icon: <ShoppingBag className="w-4 h-4" />, allowedRoles: ['SUPER_ADMIN', 'RESTAURANT_OWNER', 'BRANCH_MANAGER', 'CASHIER', 'STAFF'] },
       { id: 'menu', label: 'Menu Catalog', icon: <Utensils className="w-4 h-4" />, allowedRoles: ['SUPER_ADMIN', 'RESTAURANT_OWNER', 'BRANCH_MANAGER'] },
       { id: 'stock', label: 'Stock Management', icon: <Boxes className="w-4 h-4" />, allowedRoles: ['SUPER_ADMIN', 'RESTAURANT_OWNER', 'BRANCH_MANAGER', 'KITCHEN'] },
-      { id: 'tables', label: 'Tables & QR', icon: <QrCode className="w-4 h-4" />, allowedRoles: ['SUPER_ADMIN', 'RESTAURANT_OWNER', 'BRANCH_MANAGER', 'CASHIER'] },
+      { id: 'tables', label: 'Tables & QR', icon: <QrCode className="w-4 h-4" />, allowedRoles: ['SUPER_ADMIN', 'RESTAURANT_OWNER', 'BRANCH_MANAGER', 'CASHIER', 'STAFF'] },
       { id: 'customers', label: 'Customers CRM', icon: <Users className="w-4 h-4" />, allowedRoles: ['SUPER_ADMIN', 'RESTAURANT_OWNER', 'BRANCH_MANAGER'] },
       { id: 'payments', label: 'Payments', icon: <CreditCard className="w-4 h-4" />, allowedRoles: ['SUPER_ADMIN', 'RESTAURANT_OWNER', 'BRANCH_MANAGER'] },
       { id: 'delivery', label: 'Delivery Fees', icon: <Truck className="w-4 h-4" />, allowedRoles: ['SUPER_ADMIN', 'RESTAURANT_OWNER', 'BRANCH_MANAGER'] },
-      { id: 'printers', label: 'Print Devices', icon: <Printer className="w-4 h-4" />, allowedRoles: ['SUPER_ADMIN', 'RESTAURANT_OWNER', 'BRANCH_MANAGER', 'CASHIER', 'KITCHEN'] },
+      { id: 'printers', label: 'Print Devices', icon: <Printer className="w-4 h-4" />, allowedRoles: ['SUPER_ADMIN', 'RESTAURANT_OWNER', 'BRANCH_MANAGER', 'CASHIER', 'KITCHEN', 'STAFF'] },
       { id: 'reports', label: 'Reports', icon: <BarChart3 className="w-4 h-4" />, allowedRoles: ['SUPER_ADMIN', 'RESTAURANT_OWNER', 'BRANCH_MANAGER'] },
       { id: 'staff', label: 'Staff & Roles', icon: <ShieldCheck className="w-4 h-4" />, allowedRoles: ['SUPER_ADMIN', 'RESTAURANT_OWNER'] },
       { id: 'settings', label: 'Outlet Settings', icon: <Settings className="w-4 h-4" />, allowedRoles: ['SUPER_ADMIN', 'RESTAURANT_OWNER', 'BRANCH_MANAGER'] },
@@ -291,22 +295,29 @@ export const AdminApp: React.FC = () => {
       </nav>
 
       {/* Main Admin Section Viewport */}
-      <main key={restaurant?.id || 'default'} className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        {activeSection === 'dashboard' && (
-          <DashboardSection onNavigate={(sec) => handleNavChange(sec as AdminSection)} />
+      <main
+        key={`${restaurant?.id || 'default'}-${selectedBranchId || 'all'}`}
+        className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6"
+      >
+        {navItems.some((n) => n.id === activeSection) && (
+          <>
+            {activeSection === 'dashboard' && (
+              <DashboardSection onNavigate={(sec) => handleNavChange(sec as AdminSection)} />
+            )}
+            {activeSection === 'orders' && <OrdersSection />}
+            {activeSection === 'pos' && <PosSection />}
+            {activeSection === 'menu' && <MenuSection />}
+            {activeSection === 'stock' && <StockSection />}
+            {activeSection === 'tables' && <TablesSection />}
+            {activeSection === 'customers' && <CustomersSection />}
+            {activeSection === 'payments' && <PaymentsSection />}
+            {activeSection === 'delivery' && <DeliverySection />}
+            {activeSection === 'printers' && <PrintDevicesSection />}
+            {activeSection === 'reports' && <ReportsSection />}
+            {activeSection === 'staff' && <StaffSection />}
+            {activeSection === 'settings' && <SettingsSection />}
+          </>
         )}
-        {activeSection === 'orders' && <OrdersSection />}
-        {activeSection === 'pos' && <PosSection />}
-        {activeSection === 'menu' && <MenuSection />}
-        {activeSection === 'stock' && <StockSection />}
-        {activeSection === 'tables' && <TablesSection />}
-        {activeSection === 'customers' && <CustomersSection />}
-        {activeSection === 'payments' && <PaymentsSection />}
-        {activeSection === 'delivery' && <DeliverySection />}
-        {activeSection === 'printers' && <PrintDevicesSection />}
-        {activeSection === 'reports' && <ReportsSection />}
-        {activeSection === 'staff' && <StaffSection />}
-        {activeSection === 'settings' && <SettingsSection />}
       </main>
     </div>
   );

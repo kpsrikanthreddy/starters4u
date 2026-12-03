@@ -19,22 +19,42 @@ interface AdminNavbarProps {
 }
 
 export const AdminNavbar: React.FC<AdminNavbarProps> = ({ onNavigateToPlatformAdmin }) => {
-  const { user, restaurant, logout, adminFetch, isSuperAdmin } = useAdminAuth();
+  const {
+    user,
+    restaurant,
+    authorizedBranches,
+    selectedBranchId,
+    setSelectedBranchId,
+    logout,
+    adminFetch,
+    isSuperAdmin,
+  } = useAdminAuth();
   const { soundEnabled, toggleSound } = useStore();
   const [branches, setBranches] = useState<any[]>([]);
 
   useEffect(() => {
+    let active = true;
     adminFetch('/api/admin/branches')
       .then((res) => (res.ok ? res.json() : []))
       .then((data) => {
-        if (Array.isArray(data)) setBranches(data);
+        if (active && Array.isArray(data)) setBranches(data);
       })
       .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [adminFetch, restaurant?.id]);
 
+  const effectiveBranches = branches.length > 0 ? branches : authorizedBranches;
+  const hasMultipleOutlets = effectiveBranches.length > 1;
+  const normalizedRole = String(user?.role || '').trim().toUpperCase();
+  const canViewAllOutlets =
+    isSuperAdmin ||
+    ['RESTAURANT_OWNER', 'RESTAURANT_ADMIN', 'ADMIN', 'OWNER'].includes(normalizedRole);
+
   const restaurantName = restaurant?.name || user?.restaurantName || 'Restaurant Admin';
-  const restaurantSlug = restaurant?.slug || user?.restaurantSlug || 'mozz';
-  const isMozz = restaurantSlug === 'mozz' || restaurantName.toLowerCase().includes('mozz');
+  const restaurantSlug = restaurant?.slug || user?.restaurantSlug || '';
+  const isMozz = restaurantSlug === 'mozz';
 
   // Compute 2-character initials for logo badge
   const initials = restaurantName
@@ -44,7 +64,13 @@ export const AdminNavbar: React.FC<AdminNavbarProps> = ({ onNavigateToPlatformAd
     .map((w) => w[0].toUpperCase())
     .join('') || 'RA';
 
-  const customerWebsiteUrl = isMozz ? '/' : `/r/${restaurantSlug}`;
+  const customerWebsiteUrl = isMozz ? '/' : restaurantSlug ? `/r/${restaurantSlug}` : '/';
+
+  const resolvedOutletName =
+    effectiveBranches.find((b) => String(b.id) === String(selectedBranchId))?.name ||
+    effectiveBranches[0]?.name ||
+    user?.branchName ||
+    'Main Outlet';
 
   return (
     <header className="sticky top-0 z-30 bg-slate-900 border-b border-slate-800 text-white">
@@ -91,12 +117,34 @@ export const AdminNavbar: React.FC<AdminNavbarProps> = ({ onNavigateToPlatformAd
                 </span>
               </div>
               <div className="flex items-center gap-2 text-[11px] text-slate-400">
-                <span className="flex items-center gap-1">
-                  <MapPin className="w-3 h-3 text-rose-400" />
-                  {user?.branchName || (branches[0]?.name ? branches[0].name : 'Main Outlet')}
-                </span>
+                {hasMultipleOutlets ? (
+                  <label className="inline-flex items-center gap-1">
+                    <MapPin className="w-3 h-3 text-rose-400 shrink-0" />
+                    <select
+                      aria-label="Select Authorized Outlet"
+                      value={selectedBranchId || ''}
+                      onChange={(e) => setSelectedBranchId(e.target.value || null)}
+                      className="bg-slate-800 text-slate-100 border border-slate-700 rounded-md px-1.5 py-0.5 text-[11px] font-semibold focus:outline-hidden focus:ring-1 focus:ring-rose-500 cursor-pointer"
+                    >
+                      {canViewAllOutlets && <option value="">All Outlets ({effectiveBranches.length})</option>}
+                      {effectiveBranches.map((branch) => (
+                        <option key={branch.id} value={branch.id}>
+                          {branch.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <span className="flex items-center gap-1">
+                    <MapPin className="w-3 h-3 text-rose-400" />
+                    {resolvedOutletName}
+                  </span>
+                )}
                 <span>•</span>
-                <span className="text-slate-300 font-medium">Logged in as: {user?.name}</span>
+                <span className="text-slate-300 font-medium">
+                  {user?.name}
+                  {user?.username ? <span className="text-slate-400 ml-1">(@{user.username})</span> : null}
+                </span>
               </div>
             </div>
           </div>

@@ -7,7 +7,8 @@ export interface AuthenticatedUser {
   id?: string;
   name: string;
   email: string;
-  role: 'SUPER_ADMIN' | 'RESTAURANT_OWNER' | 'BRANCH_MANAGER' | 'CASHIER' | 'KITCHEN' | string;
+  username?: string;
+  role: 'SUPER_ADMIN' | 'RESTAURANT_OWNER' | 'RESTAURANT_ADMIN' | 'BRANCH_MANAGER' | 'CASHIER' | 'KITCHEN' | 'STAFF' | string;
   restaurantId: string;
   branchId?: string;
   restaurantName?: string;

@@ -904,6 +904,7 @@ export async function initializeDatabase(): Promise<{ success: boolean; mode: st
           'migrations/013_whatsapp_business_number.sql',
           'migrations/014_smav_sync_reliability.sql',
           'migrations/016_restaurant_menu_description_maatidum.sql',
+          'migrations/017_user_management_username_and_outlets.sql',
         ];
 
         for (const relMig of migrationFiles) {
