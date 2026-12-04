@@ -405,7 +405,7 @@ export const SEO_ROUTES: SeoRouteConfig[] = [
     title: 'About Us | Starters4U & MOZZ Chinese & Pizzateria',
     metaDescription:
       'Learn about Starters4U, the official online ordering platform, and MOZZ Chinese & Pizzateria in Gachibowli, Hyderabad, bringing pocket pizzas and Chinese dining.',
-    h1: 'About Starters4U & MOZZ Chinese & Pizzateria',
+    h1: 'About Starters4U',
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: 'About Us', path: '/about' },
