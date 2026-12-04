@@ -6,6 +6,21 @@ import crypto from 'crypto';
 export const DEFAULT_RESTAURANT_ID = 'a0000000-0000-0000-0000-000000000001';
 export const DEFAULT_BRANCH_ID = 'b0000000-0000-0000-0000-000000000001';
 
+// Resolve menu writes against the target restaurant, never a global branch default.
+export async function resolveMenuBranch(restaurantId: string, requested?: string | null, sessionBranch?: string): Promise<string> {
+  const branches = isPostgresRunning()
+    ? (await query('SELECT id FROM restaurant_branches WHERE restaurant_id = $1 ORDER BY created_at, id', [restaurantId])).rows
+    : inMemoryDb.restaurant_branches.filter(b => b.restaurant_id === restaurantId);
+  const owns = (id?: string | null) => !!id && branches.some(b => b.id === id);
+  if (requested) {
+    if (!owns(requested)) throw new Error('Selected outlet does not belong to this restaurant');
+    return requested;
+  }
+  if (sessionBranch && owns(sessionBranch)) return sessionBranch;
+  if (branches.length === 1) return branches[0].id;
+  throw new Error('Select a valid outlet before managing the menu');
+}
+
 // Helper to map DB row to frontend MenuItem
 export function mapRowToMenuItem(row: any): MenuItem {
   const itemCode = row.item_code || row.itemCode || row.id;
@@ -66,7 +81,8 @@ export async function getMenu(
       const res = await query(sql, params);
       return res.rows.map(mapRowToMenuItem);
     } catch (err) {
-      console.error('[MenuService] Error fetching menu from PostgreSQL, fallback to in-memory:', err);
+      console.error('[MenuService] Error fetching menu from PostgreSQL:', err);
+      throw err;
     }
   }
 
@@ -356,9 +372,7 @@ export async function createMenuItem(
   const inStock = item.inStock !== false;
 
   // Safe multi-tenant branch resolution: never leak MOZZ branch to another restaurant
-  const resolvedBranchId = branchId !== undefined && branchId !== null
-    ? branchId
-    : (restaurantId === DEFAULT_RESTAURANT_ID ? DEFAULT_BRANCH_ID : null);
+  const resolvedBranchId = await resolveMenuBranch(restaurantId, branchId);
 
   const dietaryType = normalizeDietaryType(item.dietary ?? item.isVegetarian);
 

@@ -522,14 +522,21 @@ function verifySmavSaleEvent(req: express.Request): boolean {
   });
 
   // Diagnostics endpoint for menu item exclusion tracing (Requirement 7)
+  // adminFetch already supplies x-branch-id; honor it rather than the platform user's home outlet.
+  async function resolveAdminMenuBranch(req: express.Request): Promise<string> {
+    const tenant = req.tenant!;
+    const requested = String(req.headers['x-branch-id'] || req.headers['x-outlet-id'] || req.body?.branch_id || req.body?.branchId || req.query.branch_id || req.query.branchId || '').trim();
+    if (!tenant.hasAllBranchAccess) {
+      if (!tenant.branchId || (requested && requested !== tenant.branchId)) throw new Error('Outlet access denied');
+      return menuService.resolveMenuBranch(tenant.restaurantId, tenant.branchId);
+    }
+    return menuService.resolveMenuBranch(tenant.restaurantId, requested || undefined, tenant.branchId);
+  }
+
   app.get('/api/admin/menu/diagnostics', requireAuth, requireRestaurantTenant, async (req, res) => {
     try {
-      const restaurantId = req.tenant!.restaurantId || menuService.DEFAULT_RESTAURANT_ID;
-      let branchId = req.user!.branchId || menuService.DEFAULT_BRANCH_ID;
-
-      if (isPlatformAdminRole(req.user!.role) && req.query.branch_id) {
-        branchId = req.query.branch_id as string;
-      }
+      const restaurantId = req.tenant!.restaurantId;
+      const branchId = await resolveAdminMenuBranch(req);
 
       const diagnostics = await menuService.getMenuDiagnostics(restaurantId, branchId);
       res.json(diagnostics);
@@ -564,10 +571,7 @@ function verifySmavSaleEvent(req: express.Request): boolean {
   app.post('/api/admin/menu', requireAuth, requireRestaurantTenant, requireRole(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'RESTAURANT_OWNER', 'RESTAURANT_ADMIN', 'ADMIN', 'BRANCH_MANAGER']), async (req, res) => {
     try {
       const restaurantId = req.tenant!.restaurantId;
-      let branchId = req.user!.branchId;
-      if (isPlatformAdminRole(req.user!.role) && req.body.branch_id !== undefined) {
-        branchId = req.body.branch_id;
-      }
+      const branchId = await resolveAdminMenuBranch(req);
 
       const name = req.body.name ? String(req.body.name).trim() : '';
       const rawCategory = req.body.category ? String(req.body.category).trim() : '';
@@ -680,7 +684,8 @@ function verifySmavSaleEvent(req: express.Request): boolean {
   app.post('/api/admin/menu/reset', requireAuth, requireRestaurantTenant, requireRole(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'RESTAURANT_OWNER', 'RESTAURANT_ADMIN', 'ADMIN']), async (req, res) => {
     try {
       const restaurantId = req.tenant!.restaurantId;
-      const branchId = req.tenant!.branchId || req.user!.branchId;
+      if (restaurantId !== menuService.DEFAULT_RESTAURANT_ID) return res.status(400).json({ error: 'MOZZ default recipes are not available for this restaurant' });
+      const branchId = await resolveAdminMenuBranch(req);
       const resetMenu = await menuService.resetMenuToDefault(restaurantId, branchId);
       res.json({ success: true, message: 'Menu reset to default recipe set', menu: resetMenu });
     } catch (err: any) {
@@ -723,13 +728,8 @@ function verifySmavSaleEvent(req: express.Request): boolean {
   // 2. Validate Menu Spreadsheet Rows (Server-side validation before import)
   app.post('/api/admin/menu/validate-import', requireAuth, requireRestaurantTenant, async (req, res) => {
     try {
-      let restaurantId = req.tenant.restaurantId;
-      let branchId = req.body?.branchId || req.tenant.branchId;
-
-      if ((req.user!.role === 'SUPER_ADMIN' || req.user!.role === 'PLATFORM_ADMIN' || req.user!.role === 'superadmin') && req.body?.restaurant_id) {
-        restaurantId = req.body.restaurant_id;
-        branchId = req.body.branch_id || branchId;
-      }
+      const restaurantId = req.tenant!.restaurantId;
+      const branchId = await resolveAdminMenuBranch(req);
 
       const rows = req.body?.rows;
       if (!Array.isArray(rows) || rows.length === 0) {
@@ -758,14 +758,8 @@ function verifySmavSaleEvent(req: express.Request): boolean {
     requireRole(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'RESTAURANT_OWNER', 'RESTAURANT_ADMIN', 'ADMIN', 'BRANCH_MANAGER']),
     async (req, res) => {
       try {
-        let restaurantId = req.tenant.restaurantId;
-        let branchId = req.body?.branchId || req.tenant.branchId;
-
-        // Platform Admin / Super Admin override if explicitly provided
-        if ((req.user!.role === 'SUPER_ADMIN' || req.user!.role === 'PLATFORM_ADMIN' || req.user!.role === 'superadmin') && req.body?.restaurant_id) {
-          restaurantId = req.body.restaurant_id;
-          branchId = req.body.branch_id || branchId;
-        }
+        const restaurantId = req.tenant!.restaurantId;
+        const branchId = await resolveAdminMenuBranch(req);
 
         const { duplicateAction = 'skip', items } = req.body;
 

@@ -1,3 +1,4 @@
+import { resolveMenuBranch } from './menuService.js';
 import { query, inMemoryDb, isPostgresRunning, getClient } from '../db.js';
 import crypto from 'crypto';
 import * as XLSX from 'xlsx';
@@ -389,23 +390,7 @@ export async function executeMenuImport(payload: MenuImportPayload): Promise<Men
   }
 
   // 2. Resolve default branch if not supplied
-  let resolvedBranchId = branchId;
-  if (!resolvedBranchId) {
-    if (isPostgresRunning()) {
-      try {
-        const bRes = await query(
-          `SELECT id FROM restaurant_branches WHERE restaurant_id = $1 ORDER BY created_at ASC LIMIT 1`,
-          [restaurantId]
-        );
-        if (bRes.rows.length > 0) {
-          resolvedBranchId = bRes.rows[0].id;
-        }
-      } catch {}
-    } else {
-      const bInMem = inMemoryDb.restaurant_branches.find((b: any) => b.restaurant_id === restaurantId);
-      if (bInMem) resolvedBranchId = bInMem.id;
-    }
-  }
+  const resolvedBranchId = await resolveMenuBranch(restaurantId, branchId);
 
   // ==========================================================
   // ATOMIC DATABASE TRANSACTION (POSTGRESQL)
