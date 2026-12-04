@@ -6,9 +6,14 @@ import { BUSINESS_INFO, getFormattedLocation } from '../config/businessInfo';
 interface FooterProps {
   onNavigate?: (view: 'home' | 'menu' | 'track') => void;
   onOpenShapeGuide?: () => void;
+  isPlatformPage?: boolean;
 }
 
-export const Footer: React.FC<FooterProps> = ({ onNavigate, onOpenShapeGuide }) => {
+export const Footer: React.FC<FooterProps> = ({
+  onNavigate,
+  onOpenShapeGuide,
+  isPlatformPage = false,
+}) => {
   const {
     restaurantName,
     tagline,
@@ -23,9 +28,10 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onOpenShapeGuide }) 
   } = useRestaurant();
 
   return (
-    <footer className="bg-stone-950 border-t border-stone-850 text-stone-400 text-xs mt-16 pt-12 pb-8">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+    <footer className={`bg-stone-950 border-t border-stone-850 text-stone-400 text-xs mt-16 pb-8 ${isPlatformPage ? 'pt-8' : 'pt-12'}`}>
+      <div className={`max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 ${isPlatformPage ? 'space-y-6' : 'space-y-10'}`}>
         {/* Main Grid */}
+        {!isPlatformPage && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
           {/* Brand Info */}
           <div className="space-y-3">
@@ -183,9 +189,10 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onOpenShapeGuide }) 
             </div>
           </div>
         </div>
+        )}
 
         {/* Legal and Information Links */}
-        <div className="pt-6 border-t border-stone-900 flex flex-wrap items-center justify-between gap-4 text-xs text-stone-500">
+        <div className={`${isPlatformPage ? '' : 'pt-6 border-t border-stone-900 '}flex flex-wrap items-center justify-between gap-4 text-xs text-stone-500`}>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <a href="/about" className="hover:text-stone-300 transition">About Us</a>
             <span>•</span>
@@ -207,17 +214,19 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onOpenShapeGuide }) 
         {/* Bottom copyright */}
         <div className="pt-4 border-t border-stone-900/60 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-stone-600">
           <div>
-            © 2026 {isFlagship ? BUSINESS_INFO.restaurantName : restaurantName}. All rights reserved.
+            © 2026 {isPlatformPage ? 'Starters4U' : (isFlagship ? BUSINESS_INFO.restaurantName : restaurantName)}. All rights reserved.
           </div>
-          <div className="flex items-center gap-1 text-stone-500">
-            <span>
-              {isFlagship
-                ? `Prepared fresh in ${BUSINESS_INFO.locality}, ${BUSINESS_INFO.city}`
-                : selectedBranch?.name
-                ? `Prepared fresh at ${selectedBranch.name}`
-                : 'Prepared fresh to order'}
-            </span>
-          </div>
+          {!isPlatformPage && (
+            <div className="flex items-center gap-1 text-stone-500">
+              <span>
+                {isFlagship
+                  ? `Prepared fresh in ${BUSINESS_INFO.locality}, ${BUSINESS_INFO.city}`
+                  : selectedBranch?.name
+                  ? `Prepared fresh at ${selectedBranch.name}`
+                  : 'Prepared fresh to order'}
+              </span>
+            </div>
+          )}
         </div>
       </div>
     </footer>

@@ -435,7 +435,7 @@ export const SEO_ROUTES: SeoRouteConfig[] = [
     title: 'Contact Us | Starters4U & MOZZ Gachibowli',
     metaDescription:
       'Contact Starters4U and MOZZ Chinese & Pizzateria in Gachibowli, Hyderabad for online order assistance, takeaway queries and customer support.',
-    h1: 'Contact Starters4U & MOZZ Chinese & Pizzateria',
+    h1: 'Contact Starters4U',
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: 'Contact Us', path: '/contact' },

@@ -388,6 +388,14 @@ const CustomerApp: React.FC<CustomerAppProps> = ({ currentPath, onNavigatePath }
 
       {/* Customer Footer with verified business info and crawlable internal links */}
       <Footer
+        isPlatformPage={[
+          '/about',
+          '/contact',
+          '/delivery-information',
+          '/privacy-policy',
+          '/terms-and-conditions',
+          '/refund-and-cancellation-policy',
+        ].includes(normalizedPath)}
         onNavigate={(view) => {
           const activeSlug = restaurantSlug || 'mozz';
           if (view === 'track') {

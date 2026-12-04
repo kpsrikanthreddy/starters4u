@@ -2,8 +2,8 @@ import React, { useState } from 'react';
 import { SeoRouteConfig } from '../types/seoTypes';
 import { Breadcrumbs } from '../components/Breadcrumbs';
 import { SeoFaqSection } from '../components/SeoFaqSection';
-import { BUSINESS_INFO, getFormattedLocation } from '../config/businessInfo';
-import { MapPin, MessageSquare, Send, CheckCircle, Clock, ShoppingBag } from 'lucide-react';
+import { BUSINESS_INFO } from '../config/businessInfo';
+import { MessageSquare, Send, CheckCircle } from 'lucide-react';
 
 interface ContactPageProps {
   routeConfig: SeoRouteConfig;
@@ -78,48 +78,14 @@ export const ContactPage: React.FC<ContactPageProps> = ({ routeConfig }) => {
             {routeConfig.h1}
           </h1>
           <p className="text-stone-600 text-base sm:text-lg mt-3 leading-relaxed">
-            Need assistance with an existing order, menu inquiries, or takeaway pickup? Connect with the Starters4U team for MOZZ Chinese & Pizzateria in {BUSINESS_INFO.locality}, {BUSINESS_INFO.city}.
+            Need assistance with an existing order, menu inquiries, or takeaway pickup? Connect with the Starters4U team in {BUSINESS_INFO.city}.
           </p>
         </div>
       </header>
 
       <main className="max-w-4xl mx-auto px-4 sm:px-6 py-10">
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-8">
-          {/* Left Column: Location & Live Order Support */}
-          <div className="md:col-span-5 space-y-6">
-            <div className="bg-white p-6 rounded-2xl border border-stone-200 shadow-xs">
-              <div className="flex items-center gap-2 text-stone-900 font-bold text-base mb-3">
-                <MapPin className="w-5 h-5 text-primary-600" />
-                <span>Restaurant Location</span>
-              </div>
-              <p className="text-stone-700 text-sm font-semibold">
-                {BUSINESS_INFO.restaurantName}
-              </p>
-              <p className="text-stone-600 text-sm mt-1 leading-relaxed">
-                {getFormattedLocation()}
-              </p>
-            </div>
-
-            <div className="bg-white p-6 rounded-2xl border border-stone-200 shadow-xs">
-              <div className="flex items-center gap-2 text-stone-900 font-bold text-base mb-3">
-                <ShoppingBag className="w-5 h-5 text-amber-600" />
-                <span>Live Order Assistance</span>
-              </div>
-              <p className="text-stone-600 text-xs sm:text-sm leading-relaxed mb-4">
-                Have an active delivery or takeaway order placed through Starters4U? You can inspect real-time preparation and dispatch status at any time.
-              </p>
-              <a
-                href="/?view=track"
-                className="inline-flex items-center justify-center w-full py-2.5 px-4 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs sm:text-sm font-semibold transition"
-              >
-                Open Live Order Tracker
-              </a>
-            </div>
-          </div>
-
-          {/* Right Column: Customer Message Form */}
-          <div className="md:col-span-7">
-            <div className="bg-white p-6 sm:p-8 rounded-2xl border border-stone-200 shadow-xs">
+        {/* Customer Message Form */}
+        <div className="bg-white p-6 sm:p-8 rounded-2xl border border-stone-200 shadow-xs">
               <h2 className="text-xl font-bold text-stone-900 font-display mb-2">
                 Send an Online Message
               </h2>
@@ -227,8 +193,6 @@ export const ContactPage: React.FC<ContactPageProps> = ({ routeConfig }) => {
                   </button>
                 </form>
               )}
-            </div>
-          </div>
         </div>
       </main>
 
