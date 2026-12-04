@@ -1,3 +1,4 @@
+import { ImageUploadField } from "./admin/ImageUploadField";
 import React, { useState, useEffect, useCallback } from 'react';
 import { useStore } from '../context/StoreContext';
 import { useAdminAuth } from '../context/AdminAuthContext';
@@ -82,6 +83,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToMenu }) => {
 
   const { user: authUser, isAuthenticated: isAuthFromContext, adminFetch, logout: authLogout } = useAdminAuth();
 
+  const [imageUploading, setImageUploading] = useState(false);
   const [adminOrders, setAdminOrders] = useState<Order[]>([]);
   const [isLoadingOrders, setIsLoadingOrders] = useState<boolean>(false);
   const [statusUpdateError, setStatusUpdateError] = useState<string | null>(null);
@@ -397,6 +399,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToMenu }) => {
 
   const handleSaveItem = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (imageUploading) return;
     if (!formData.name.trim()) return;
 
     setIsSubmittingItem(true);
@@ -1483,14 +1486,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToMenu }) => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">Image URL</label>
-                  <input
-                    type="url"
-                    value={formData.image}
-                    onChange={(e) => setFormData({ ...formData, image: e.target.value })}
-                    placeholder="https://..."
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-rose-500 font-medium"
-                  />
+                  <ImageUploadField value={formData.image} onChange={image => setFormData(prev => ({ ...prev, image }))} onBusy={setImageUploading} adminFetch={(input, init) => {
+                  const headers = new Headers(init?.headers);
+                  if (editingItem?.branchId) headers.set('x-branch-id', editingItem.branchId);
+                  return adminFetch(input, { ...init, headers });
+                }} disabled={isSubmittingItem || imageUploading} />
                 </div>
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Badge (Optional)</label>
@@ -1508,7 +1508,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToMenu }) => {
               <div className="pt-2">
                 <button
                   type="submit"
-                  disabled={isSubmittingItem}
+                  disabled={isSubmittingItem || imageUploading}
                   className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold shadow-xs transition text-xs flex items-center justify-center gap-2"
                 >
                   {isSubmittingItem ? (

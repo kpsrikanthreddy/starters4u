@@ -187,6 +187,9 @@ function verifySmavSaleEvent(req: express.Request): boolean {
   // Enable trust proxy for secure, accurate client IP handling behind reverse proxies (Vercel, Cloud Run, Nginx)
   app.set('trust proxy', 1);
 
+  // Bounded image payload parser; leave existing API limits unchanged.
+  app.use('/api/admin/images/upload', express.json({ limit: '700kb' }));
+
   // Basic Middlewares with rawBody support for webhook signature verification
   app.use(
     express.json({
@@ -532,6 +535,38 @@ function verifySmavSaleEvent(req: express.Request): boolean {
     }
     return menuService.resolveMenuBranch(tenant.restaurantId, requested || undefined, tenant.branchId);
   }
+
+  app.post('/api/admin/images/upload', requireAuth, requireRestaurantTenant,
+    requireRole(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'RESTAURANT_OWNER', 'RESTAURANT_ADMIN', 'ADMIN', 'BRANCH_MANAGER']), async (req, res) => {
+      let branchId: string;
+      try { branchId = await resolveAdminMenuBranch(req); }
+      catch { return res.status(403).json({ error: 'Select an authorized outlet before uploading an image.' }); }
+      const restaurantId = req.tenant!.restaurantId;
+      const safeId = /^[a-zA-Z0-9_-]+$/;
+      if (!safeId.test(restaurantId) || !safeId.test(branchId)) return res.status(400).json({ error: 'Invalid outlet context.' });
+      const image = req.body?.image;
+      if (typeof image !== 'string' || image.length > 600000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(image)) {
+        return res.status(400).json({ error: 'Invalid or oversized compressed image.' });
+      }
+      const bytes = Buffer.from(image.slice('data:image/jpeg;base64,'.length), 'base64');
+      if (bytes.length < 4 || bytes.length > 450000 || bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255 || bytes[bytes.length - 2] !== 255 || bytes[bytes.length - 1] !== 217) {
+        return res.status(400).json({ error: 'Invalid JPEG image.' });
+      }
+      const base = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+      const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+      if (!base || !key) return res.status(503).json({ error: 'Image storage is not configured. Contact Platform Admin.' });
+      const folder = req.body?.kind === 'branding' ? 'branding' : 'menu';
+      if (folder === 'branding' && !req.tenant!.isPlatformAdmin) return res.status(403).json({ error: 'Branding upload requires Platform Admin access.' });
+      const object = `${restaurantId}/${branchId}/${folder}/${crypto.randomUUID()}.jpg`;
+      try {
+        const response = await fetch(`${base}/storage/v1/object/outlet-images/${object}`, {
+          method: 'POST', headers: { Authorization: `Bearer ${key}`, apikey: key, 'Content-Type': 'image/jpeg', 'x-upsert': 'false' },
+          body: new Uint8Array(bytes), signal: AbortSignal.timeout(20000),
+        });
+        if (!response.ok) { console.error('[image upload] Storage status:', response.status); return res.status(502).json({ error: 'Image storage rejected the upload. Contact Platform Admin.' }); }
+        return res.status(201).json({ url: `${base}/storage/v1/object/public/outlet-images/${object}` });
+      } catch { return res.status(502).json({ error: 'Image storage is temporarily unavailable. Please retry.' }); }
+    });
 
   app.get('/api/admin/menu/diagnostics', requireAuth, requireRestaurantTenant, async (req, res) => {
     try {

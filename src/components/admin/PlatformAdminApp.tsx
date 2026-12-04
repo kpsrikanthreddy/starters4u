@@ -1,3 +1,4 @@
+import { ImageUploadField } from "./ImageUploadField";
 import React, { useState, useEffect } from 'react';
 import { useAdminAuth } from '../../context/AdminAuthContext';
 import { AdminLogin } from './AdminLogin';
@@ -217,6 +218,8 @@ export const PlatformAdminApp: React.FC = () => {
     currency: 'INR',
   });
   const [savingEdit, setSavingEdit] = useState(false);
+  const [brandingUploading, setBrandingUploading] = useState(false);
+  const [brandingBranchId, setBrandingBranchId] = useState<string | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
 
   // New restaurant form state
@@ -411,6 +414,7 @@ export const PlatformAdminApp: React.FC = () => {
   const openEditModal = async (restaurantId: string) => {
     setEditError(null);
     setEditingRestaurantId(restaurantId);
+    setBrandingBranchId(null);
     setShowEditModal(true);
 
     try {
@@ -419,6 +423,7 @@ export const PlatformAdminApp: React.FC = () => {
         const data: RestaurantDetail = await res.json();
         const r = data.restaurant;
         const mainBranch = data.branches?.[0];
+        setBrandingBranchId(mainBranch?.id || null);
         setEditFormData({
           name: r.name || '',
           displayName: data.settings?.displayName || r.name || '',
@@ -446,6 +451,7 @@ export const PlatformAdminApp: React.FC = () => {
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (brandingUploading) return;
     if (!editingRestaurantId) return;
 
     setSavingEdit(true);
@@ -2506,16 +2512,19 @@ export const PlatformAdminApp: React.FC = () => {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Logo / Banner URL
-                    </label>
-                    <input
-                      type="url"
-                      placeholder="https://..."
-                      value={editFormData.logoUrl}
-                      onChange={(e) => setEditFormData({ ...editFormData, logoUrl: e.target.value })}
-                      className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white focus:outline-hidden focus:ring-2 focus:ring-amber-500"
-                    />
+                    <div className="text-slate-300">
+                      <ImageUploadField key={editingRestaurantId} kind="branding" value={editFormData.logoUrl}
+                        onChange={logoUrl => setEditFormData(prev => ({ ...prev, logoUrl }))}
+                        onBusy={setBrandingUploading} disabled={savingEdit || !brandingBranchId}
+                        adminFetch={(input, init) => {
+                          if (!editingRestaurantId || !brandingBranchId) return Promise.reject(new Error('Restaurant outlet is not loaded.'));
+                          const headers = new Headers(init?.headers);
+                          headers.set('x-restaurant-id', editingRestaurantId);
+                          headers.set('x-branch-id', brandingBranchId);
+                          return adminFetch(input, { ...init, headers });
+                        }} />
+                      <p className="text-xs">Restaurant logo / banner is stored under its main outlet.</p>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -2691,7 +2700,7 @@ export const PlatformAdminApp: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={savingEdit}
+                  disabled={savingEdit || brandingUploading}
                   className="px-6 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition flex items-center gap-2 shadow-lg disabled:opacity-50"
                 >
                   {savingEdit ? (

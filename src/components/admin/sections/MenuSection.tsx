@@ -1,3 +1,4 @@
+import { ImageUploadField } from "../ImageUploadField";
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAdminAuth } from '../../../context/AdminAuthContext';
 import { soundService } from '../../../utils/audio';
@@ -29,6 +30,7 @@ import {
 
 export const MenuSection: React.FC = () => {
   const { user, restaurant, adminFetch } = useAdminAuth();
+  const [imageUploading, setImageUploading] = useState(false);
   const [items, setItems] = useState<any[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -280,6 +282,7 @@ export const MenuSection: React.FC = () => {
 
   const handleSaveItem = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (imageUploading) return;
     setModalError(null);
 
     const name = formData.name.trim();
@@ -763,7 +766,7 @@ export const MenuSection: React.FC = () => {
       {/* Add / Edit Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-black text-base text-slate-900">
                 {editingItem ? 'Edit Menu Item' : 'Add New Menu Item'}
@@ -794,7 +797,7 @@ export const MenuSection: React.FC = () => {
                   onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                   placeholder="e.g. Paneer Butter Masala"
                   className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-medium focus:ring-2 focus:ring-rose-500"
-                  disabled={isSaving}
+                  disabled={isSaving || imageUploading}
                 />
               </div>
 
@@ -811,7 +814,7 @@ export const MenuSection: React.FC = () => {
                     onChange={(e) => setFormData({ ...formData, category: e.target.value })}
                     placeholder="e.g. momos"
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-medium focus:ring-2 focus:ring-rose-500"
-                    disabled={isSaving}
+                    disabled={isSaving || imageUploading}
                   />
                   <datalist id="category-datalist">
                     {categories.map((cat) => (
@@ -846,7 +849,7 @@ export const MenuSection: React.FC = () => {
                     checked={formData.isPocketPizza}
                     onChange={(e) => setFormData({ ...formData, isPocketPizza: e.target.checked })}
                     className="w-4 h-4 rounded text-rose-600 focus:ring-rose-500 mt-0.5"
-                    disabled={isSaving}
+                    disabled={isSaving || imageUploading}
                   />
                   <div>
                     <span className="font-extrabold text-slate-900 text-xs block">
@@ -872,7 +875,7 @@ export const MenuSection: React.FC = () => {
                         onChange={(e) => setFormData({ ...formData, priceR: e.target.value })}
                         placeholder="149"
                         className="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-300 font-bold focus:ring-2 focus:ring-rose-500 text-xs"
-                        disabled={isSaving}
+                        disabled={isSaving || imageUploading}
                       />
                     </div>
                     <div>
@@ -887,7 +890,7 @@ export const MenuSection: React.FC = () => {
                         onChange={(e) => setFormData({ ...formData, priceC: e.target.value })}
                         placeholder="179"
                         className="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-300 font-bold focus:ring-2 focus:ring-rose-500 text-xs"
-                        disabled={isSaving}
+                        disabled={isSaving || imageUploading}
                       />
                     </div>
                     <div>
@@ -902,7 +905,7 @@ export const MenuSection: React.FC = () => {
                         onChange={(e) => setFormData({ ...formData, priceS: e.target.value })}
                         placeholder="199"
                         className="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-300 font-bold focus:ring-2 focus:ring-rose-500 text-xs"
-                        disabled={isSaving}
+                        disabled={isSaving || imageUploading}
                       />
                     </div>
                   </div>
@@ -919,22 +922,16 @@ export const MenuSection: React.FC = () => {
                   onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                   placeholder="Tender paneer cubes simmered in creamy tomato gravy..."
                   className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-medium focus:ring-2 focus:ring-rose-500"
-                  disabled={isSaving}
+                  disabled={isSaving || imageUploading}
                 />
               </div>
 
               <div>
-                <label className="text-[10px] uppercase font-bold text-slate-400 block mb-1">
-                  Image URL
-                </label>
-                <input
-                  type="url"
-                  value={formData.image}
-                  onChange={(e) => setFormData({ ...formData, image: e.target.value })}
-                  placeholder="https://images.unsplash.com/..."
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-medium focus:ring-2 focus:ring-rose-500"
-                  disabled={isSaving}
-                />
+                <ImageUploadField value={formData.image} onChange={image => setFormData(prev => ({ ...prev, image }))} onBusy={setImageUploading} adminFetch={(input, init) => {
+                  const headers = new Headers(init?.headers);
+                  if (editingItem?.branchId) headers.set('x-branch-id', editingItem.branchId);
+                  return adminFetch(input, { ...init, headers });
+                }} disabled={isSaving || imageUploading} />
               </div>
 
               <div className="flex items-center gap-4 pt-1">
@@ -944,7 +941,7 @@ export const MenuSection: React.FC = () => {
                     checked={formData.isVegetarian}
                     onChange={(e) => setFormData({ ...formData, isVegetarian: e.target.checked })}
                     className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500"
-                    disabled={isSaving}
+                    disabled={isSaving || imageUploading}
                   />
                   <span className="font-bold text-slate-700">Vegetarian</span>
                 </label>
@@ -955,7 +952,7 @@ export const MenuSection: React.FC = () => {
                     checked={formData.inStock}
                     onChange={(e) => setFormData({ ...formData, inStock: e.target.checked })}
                     className="w-4 h-4 rounded text-rose-600 focus:ring-rose-500"
-                    disabled={isSaving}
+                    disabled={isSaving || imageUploading}
                   />
                   <span className="font-bold text-slate-700">Currently In Stock</span>
                 </label>
@@ -964,7 +961,7 @@ export const MenuSection: React.FC = () => {
               <div className="flex gap-2 pt-3 border-t border-slate-100">
                 <button
                   type="submit"
-                  disabled={isSaving}
+                  disabled={isSaving || imageUploading}
                   className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs transition disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {isSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -972,7 +969,7 @@ export const MenuSection: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  disabled={isSaving}
+                  disabled={isSaving || imageUploading}
                   onClick={() => setIsModalOpen(false)}
                   className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition disabled:opacity-50"
                 >
