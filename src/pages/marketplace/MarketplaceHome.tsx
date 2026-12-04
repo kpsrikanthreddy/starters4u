@@ -1,13 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  UtensilsCrossed,
   Store,
-  ArrowRight,
-  ShieldCheck,
-  Bike,
-  Clock,
-  Sparkles,
-  Loader2,
   RefreshCw,
   Search,
 } from 'lucide-react';
@@ -204,54 +197,7 @@ export const MarketplaceHome: React.FC<MarketplaceHomeProps> = ({ onNavigate }) 
           )}
         </section>
 
-        {/* 4. Featured Flagship Spotlight (Subtle & Honest) */}
-        <section
-          aria-label="Flagship Kitchen Spotlight"
-          className="bg-gradient-to-br from-stone-900 via-stone-800 to-stone-900 text-white rounded-3xl p-6 sm:p-8 relative overflow-hidden shadow-sm"
-        >
-          <div className="max-w-2xl space-y-4 relative z-10">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 text-amber-300 text-xs font-bold uppercase tracking-wider border border-amber-500/30">
-              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              <span>Starters4U Flagship Storefront</span>
-            </div>
-
-            <h3 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
-              MOZZ Chinese & Pizzateria
-            </h3>
-
-            <p className="text-xs sm:text-sm text-stone-300 leading-relaxed">
-              The original kitchen where Starters4U began in Gachibowli, Hyderabad. Famous
-              for Korean-style pocket pizzas in Rectangular, Circular, and Square crusts, wok-tossed
-              Indo-Chinese starters, fried rice, noodles, and steamed momos.
-            </p>
-
-            <div className="pt-2 flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() => onNavigate('/r/mozz')}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-md transition-colors cursor-pointer"
-              >
-                <span>Visit MOZZ Storefront</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onNavigate('/r/mozz/menu')}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-200 text-xs font-semibold border border-stone-700 transition-colors cursor-pointer"
-              >
-                <span>Explore MOZZ Menu</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Background decorative accent */}
-          <div className="absolute right-0 bottom-0 opacity-10 pointer-events-none translate-x-10 translate-y-10">
-            <UtensilsCrossed className="w-80 h-80 text-white" />
-          </div>
-        </section>
-
-        {/* 5. How Starters4U Works (Simple 3 Steps) */}
+        {/* 4. How Starters4U Works (Simple 3 Steps) */}
         <section aria-label="How Starters4U Works" className="space-y-6 pt-4">
           <div className="text-center max-w-xl mx-auto space-y-2">
             <h2 className="text-xl sm:text-2xl font-black text-stone-900 tracking-tight">
@@ -323,7 +269,7 @@ export const MarketplaceHome: React.FC<MarketplaceHomeProps> = ({ onNavigate }) 
               onClick={() => onNavigate('/onboarding')}
               className="px-5 py-3 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-bold text-center transition-colors cursor-pointer"
             >
-              Open Your Restaurant
+              Onboard your Restaurant
             </button>
             <button
               type="button"
