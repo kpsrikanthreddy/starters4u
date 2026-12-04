@@ -120,7 +120,7 @@ export const FoodCard: React.FC<FoodCardProps> = ({ item }) => {
   return (
     <div
       id={`food-card-${item.id}`}
-      className={`bg-white border rounded-2xl p-4 sm:p-5 flex flex-col justify-between transition-all duration-200 hover:shadow-sm ${
+      className={`bg-white border rounded-xl sm:rounded-2xl min-w-0 p-2 sm:p-5 flex flex-col justify-between transition-all duration-200 hover:shadow-sm ${
         item.inStock
           ? 'border-slate-200 hover:border-slate-300'
           : 'border-slate-100 opacity-60 bg-slate-50'
@@ -129,7 +129,7 @@ export const FoodCard: React.FC<FoodCardProps> = ({ item }) => {
       {/* Card Header: Dietary Icon, Badges, Spicy Indicator */}
       <div>
         {item.image && !imageError && (
-          <div className="relative w-full h-36 mb-3 rounded-xl overflow-hidden bg-slate-100 border border-slate-200">
+          <div className="relative w-full h-24 sm:h-36 mb-2 sm:mb-3 rounded-xl overflow-hidden bg-slate-100 border border-slate-200">
             <img
               src={item.image}
               alt={item.name}
@@ -141,7 +141,7 @@ export const FoodCard: React.FC<FoodCardProps> = ({ item }) => {
         )}
 
         <div className="flex items-start justify-between gap-2 mb-2">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1 sm:gap-2 min-w-0">
             {renderDietaryIcon()}
             {item.badge && (
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
@@ -166,24 +166,24 @@ export const FoodCard: React.FC<FoodCardProps> = ({ item }) => {
         </div>
 
         {/* Item Title & Description */}
-        <h3 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight leading-snug mb-1.5">
+        <h3 className="text-sm sm:text-lg break-words font-bold text-slate-900 tracking-tight leading-snug mb-1.5">
           {item.name}
         </h3>
-        <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed mb-4">
+        <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed mb-2 sm:mb-4">
           {item.description}
         </p>
 
         {/* Shape Selector for Korean Pocket Pizzas */}
         {item.isPocketPizza && item.prices && item.inStock && (
           <div className="mb-4 bg-slate-50 border border-slate-200 rounded-xl p-1.5">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 px-1 flex items-center justify-between">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 px-1 flex flex-wrap items-center justify-between">
               <span>Select Pocket Shape:</span>
               <span className="text-rose-600 font-semibold">
                 {SHAPE_DETAILS[selectedShape].name} ({SHAPE_DETAILS[selectedShape].tier})
               </span>
             </div>
 
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-3 gap-0.5 sm:gap-1.5">
               {(['R', 'C', 'S'] as PizzaShape[]).map((shape) => {
                 const isSelected = selectedShape === shape;
                 const price = item.prices ? item.prices[shape] : 0;
@@ -195,7 +195,7 @@ export const FoodCard: React.FC<FoodCardProps> = ({ item }) => {
                       e.stopPropagation();
                       setSelectedShape(shape);
                     }}
-                    className={`py-1.5 px-2 rounded-lg text-center transition flex flex-col items-center justify-center ${
+                    className={`py-1.5 px-0.5 sm:px-2 min-w-0 rounded-lg text-center transition flex flex-col items-center justify-center ${
                       isSelected
                         ? 'bg-rose-600 text-white font-black shadow-xs'
                         : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
@@ -214,19 +214,19 @@ export const FoodCard: React.FC<FoodCardProps> = ({ item }) => {
       </div>
 
       {/* Card Footer: Price & Action Buttons */}
-      <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 mt-2">
+      <div className="pt-2 sm:pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-1 sm:gap-2 mt-2">
         {/* Price display */}
         <div>
           <div className="text-[11px] text-slate-400 font-medium">
             {item.isPocketPizza ? `${SHAPE_DETAILS[selectedShape].tier} Pocket` : 'Price'}
           </div>
-          <div className="text-lg font-black text-slate-900">
+          <div className="text-base sm:text-lg font-black text-slate-900">
             ₹{currentPrice}
           </div>
         </div>
 
         {/* Action Controls */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1 sm:gap-2">
           {isSuspended ? (
             <span
               className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 text-xs font-semibold select-none"
@@ -285,7 +285,7 @@ export const FoodCard: React.FC<FoodCardProps> = ({ item }) => {
                 <button
                   onClick={handleQuickAdd}
                   id={`add-btn-${item.id}`}
-                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-xs active:scale-95 transition flex items-center gap-1.5"
+                  className="px-2 sm:px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-xs active:scale-95 transition flex items-center gap-1.5"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>ADD</span>

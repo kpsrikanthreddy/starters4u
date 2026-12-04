@@ -232,7 +232,7 @@ export const HomePage: React.FC<HomePageProps> = ({ routeConfig, onOpenShapeGuid
                     </h2>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
+                  <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2 sm:gap-6">
                     {catItems.map((item) => (
                       <FoodCard key={item.id} item={item} />
                     ))}
@@ -417,7 +417,7 @@ export const HomePage: React.FC<HomePageProps> = ({ routeConfig, onOpenShapeGuid
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
+          <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2 sm:gap-6">
             {featuredPocketPizzas.map((item) => (
               <FoodCard key={item.id} item={item} />
             ))}

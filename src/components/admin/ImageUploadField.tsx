@@ -12,7 +12,7 @@ type Props = {
 // Browser decoding supports JPEG, PNG, WebP, GIF, BMP, AVIF and other supported raster formats.
 // Normalize to a bounded JPEG before sending it to the server.
 async function compress(file: File): Promise<string> {
-  if (file.size > 30 * 1024 * 1024) throw new Error('Choose an image smaller than 30 MB.');
+  if (file.size > 1000000) throw new Error('Maximum image size is 1 MB.');
   const url = URL.createObjectURL(file);
   try {
     const image = new Image();
@@ -42,6 +42,7 @@ async function compress(file: File): Promise<string> {
 export function ImageUploadField({ value, onChange, onBusy, adminFetch, disabled, kind = 'menu' }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
   const mounted = useRef(true);
   const abort = useRef<AbortController | null>(null);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; abort.current?.abort(); onBusy(false); }; }, []);
@@ -62,8 +63,12 @@ export function ImageUploadField({ value, onChange, onBusy, adminFetch, disabled
   return <div className="space-y-2">
     <label className="block font-bold">Image URL or Upload Image</label>
     <input type="url" value={value} onChange={e => onChange(e.target.value)} disabled={disabled || busy} placeholder="https://..." className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-800" />
-    <input aria-label="Upload image" type="file" accept="image/*,.heic,.heif,.avif,.tiff" disabled={disabled || busy} className="block w-full text-xs" onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void upload(file); }} />
-    {busy && <p role="status">Compressing and uploading image...</p>}
+    <div className="flex items-center gap-2 flex-wrap">
+    <button type="button" disabled={disabled || busy} onClick={() => fileInput.current?.click()} className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50">{busy ? 'Uploading...' : 'Upload Image'}</button>
+    <span className="text-xs text-slate-500">Max 1 MB</span>
+    <input ref={fileInput} aria-label="Upload image" type="file" accept="image/*,.heic,.heif,.avif,.tiff" disabled={disabled || busy} className="hidden" onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void upload(file); }} />
+    </div>
+    {busy && <p role="status">Uploading image...</p>}
     {error && <p role="alert" className="text-rose-600">{error} If the format is unsupported, convert to JPEG or PNG.</p>}
     {value && <img src={value} alt="Image preview" className="max-h-24 max-w-full rounded-lg object-contain" />}
   </div>;
